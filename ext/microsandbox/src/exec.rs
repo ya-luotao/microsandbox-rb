@@ -6,7 +6,9 @@
 //! Signal/kill go through a cloned `ExecControl` so they never contend with an
 //! in-flight `recv`. Stdin (when piped) is exposed as a separate `ExecSink`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use magnus::{method, prelude::*, Error, RHash, RModule, RString, Ruby};
 use tokio::sync::Mutex;
@@ -25,7 +27,32 @@ pub struct ExecHandle {
 struct ExecParts {
     handle: Arc<Mutex<microsandbox::ExecHandle>>,
     control: microsandbox::ExecControl,
+    terminal: AtomicBool,
     stdin: std::sync::Mutex<Option<Arc<microsandbox::sandbox::exec::ExecSink>>>,
+}
+
+impl ExecParts {
+    fn record_completion<T>(&self, result: &Result<T, microsandbox::MicrosandboxError>) {
+        use microsandbox::MicrosandboxError::{ExecFailed, ExecTimeout};
+        if matches!(result, Ok(_) | Err(ExecFailed(_) | ExecTimeout(_))) {
+            self.terminal.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for ExecParts {
+    fn drop(&mut self) {
+        if self.terminal.load(Ordering::Relaxed) {
+            return;
+        }
+        // In v0.8 the VM retains the connection independently of this
+        // handle. Releasing the output stream alone leaves the command live.
+        // ForkGuarded runs this destructor only in the creating process.
+        let control = self.control.clone();
+        crate::runtime::runtime().spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(5), control.kill()).await;
+        });
+    }
 }
 
 impl ExecHandle {
@@ -40,6 +67,7 @@ impl ExecHandle {
                 ExecParts {
                     handle: Arc::new(Mutex::new(handle)),
                     control,
+                    terminal: AtomicBool::new(false),
                     stdin: std::sync::Mutex::new(stdin),
                 },
             ),
@@ -53,16 +81,29 @@ impl ExecHandle {
 
     /// Next event as a Hash, or nil when the stream ends.
     fn recv(&self) -> Result<Option<RHash>, Error> {
-        let inner = Arc::clone(&self.inner.get()?.handle);
-        let event = block_on(async move { inner.lock().await.recv().await })?;
+        let parts = self.inner.get()?;
+        let event = block_on(async {
+            let event = parts.handle.lock().await.recv().await;
+            if matches!(
+                event,
+                Some(microsandbox::ExecEvent::Exited { .. } | microsandbox::ExecEvent::Failed(_))
+            ) {
+                parts.terminal.store(true, Ordering::Relaxed);
+            }
+            event
+        })?;
         Ok(event.map(exec_event_to_hash))
     }
 
     /// Block until exit; returns {exit_code, success}.
     fn wait(&self) -> Result<RHash, Error> {
-        let inner = Arc::clone(&self.inner.get()?.handle);
-        let status =
-            block_on(async move { inner.lock().await.wait().await })?.map_err(error::to_ruby)?;
+        let parts = self.inner.get()?;
+        let status = block_on(async {
+            let result = parts.handle.lock().await.wait().await;
+            parts.record_completion(&result);
+            result
+        })?
+        .map_err(error::to_ruby)?;
         let hash = ruby().hash_new();
         hash.aset("exit_code", status.code)?;
         hash.aset("success", status.success)?;
@@ -71,9 +112,13 @@ impl ExecHandle {
 
     /// Drain the stream and return a collected exec-output Hash.
     fn collect(&self) -> Result<RHash, Error> {
-        let inner = Arc::clone(&self.inner.get()?.handle);
-        let output =
-            block_on(async move { inner.lock().await.collect().await })?.map_err(error::to_ruby)?;
+        let parts = self.inner.get()?;
+        let output = block_on(async {
+            let result = parts.handle.lock().await.collect().await;
+            parts.record_completion(&result);
+            result
+        })?
+        .map_err(error::to_ruby)?;
         crate::sandbox::exec_output_to_hash(output)
     }
 

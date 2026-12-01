@@ -888,7 +888,6 @@ impl Sandbox {
         let inner = self.inner.get()?;
         let status = sandbox_status_from_str(&status)?;
         let handle = block_on(async {
-            inner.wait_for_status(status).await?;
             let context = inner.backend();
             let handle = context
                 .sandbox_ops()
@@ -901,7 +900,7 @@ impl Sandbox {
                     actual: handle.id().to_string(),
                 });
             }
-            Ok(handle)
+            handle.wait_for_status(status).await
         })?
         .map_err(error::to_ruby)?;
         Ok(SbHandle::from_inner(handle))

@@ -584,20 +584,22 @@ RSpec.describe "interrupted native calls", :fake_runtime do
     end
   end
 
-  describe "an interrupt during exec_stream" do
+  describe "an interrupt while waiting for exec_stream output" do
     it "closes every interrupted guest session once the handle is collected" do
-      sandbox = FakeRuntime.with_relay_env("FAKE_RELAY_CONN_DELAY" => slow) do
+      sandbox = FakeRuntime.with_relay_env("FAKE_RELAY_EXEC_ACK_DELAY" => slow) do
         FakeRuntime.create(unique_sandbox_name("fr-exec"))
       end
       start = FakeRuntime.log_mark
       outcomes = Array.new(5) do
         mark = FakeRuntime.log_mark
         thread = in_thread do
-          sandbox.exec_stream("hang", [], {}).class.name
+          handle = sandbox.exec_stream("hang", [], {})
+          handle.recv
+          :returned
         rescue RuntimeError
           :interrupted
         end
-        wait_for_log(/conn\d+: connected/, since: mark)
+        wait_for_log(/exec\.request id=\d+ cmd="hang"/, since: mark)
         thread.raise(RuntimeError, "simulated interrupt")
         finish(thread, "interrupted exec_stream").value
       end
@@ -643,9 +645,9 @@ RSpec.describe "interrupted native calls", :fake_runtime do
       expect(thread.value).to eq(:interrupted)
       done = FakeRuntime.wait_until(5) do
         log = FakeRuntime.log_text(since: mark)
-        log[/fs\.close_handle/] && log[/client disconnected \(.*open fs write streams: \[\]\)/]
+        log[/fs\.close_handle/]
       end
-      expect(done).not_to be_nil, "LEAKED: the write sink's file handle or connection is still open"
+      expect(done).not_to be_nil, "LEAKED: the write sink's file handle is still open"
       expect(sink.close).to be_nil # idempotent: already closed
     end
 

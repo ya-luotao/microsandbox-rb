@@ -51,6 +51,7 @@ FLAG_TERMINAL = 1
 BOOT_DELAY = ENV["FAKE_RELAY_BOOT_DELAY"].to_f
 CONN_DELAY = ENV["FAKE_RELAY_CONN_DELAY"].to_f
 FS_ACK_DELAY = ENV["FAKE_RELAY_FS_ACK_DELAY"].to_f
+EXEC_ACK_DELAY = ENV["FAKE_RELAY_EXEC_ACK_DELAY"].to_f
 
 launch = JSON.parse(IO.for_fd(CONFIG_FD, autoclose: false).read)
 sock_path = launch.fetch("agent_sock")
@@ -152,6 +153,7 @@ loop do
           cmd = payload["cmd"]
           args = payload["args"] || []
           log "conn#{c}: exec.request id=#{id} cmd=#{cmd.inspect} args=#{args.inspect}"
+          sleep EXEC_ACK_DELAY if EXEC_ACK_DELAY > 0
           send_frame.call(id, 0, "core.exec.started", {"pid" => 4242})
           case cmd
           when "echo"
@@ -188,6 +190,7 @@ loop do
           sig = payload["signal"]
           log "conn#{c}: exec.signal id=#{id} signal=#{sig}"
           if (sess = sessions.delete(id))
+            log "conn#{c}: exec.session ended id=#{id} cmd=#{sess[:cmd].inspect}"
             sess[:thread]&.kill
             send_frame.call(id, FLAG_TERMINAL, "core.exec.exited", {"code" => 128 + sig.to_i})
           end

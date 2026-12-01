@@ -34,13 +34,13 @@ module CloudRequestSpec
 
     attr_reader :port
 
-    def initialize
+    def initialize(responses: [nil])
       @server = TCPServer.new("127.0.0.1", 0)
       @port = @server.addr[1]
       @request_line = nil
       @body = nil
       @closed = false
-      @thread = Thread.new { serve }
+      @thread = Thread.new { responses.each { |response| serve(response) } }
     end
 
     def url = "http://127.0.0.1:#{@port}"
@@ -68,7 +68,7 @@ module CloudRequestSpec
 
     private
 
-    def serve
+    def serve(response)
       sock = @server.accept
       head = +""
       until head.include?("\r\n\r\n")
@@ -83,11 +83,13 @@ module CloudRequestSpec
         body << sock.readpartial(length - body.bytesize)
       end
       @body = body
-      # Any HTTP error works: the client surfaces it as CloudHttpError and the
-      # example only cares about what was sent.
+      # An error is enough for request inspection. Lifecycle tests instead
+      # supply ready-to-serialize sandbox observations.
+      body = response ? JSON.generate(response) : "{}"
+      status = response ? "200 OK" : "500 Internal Server Error"
       sock.write(
-        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n" \
-        "Content-Length: 2\r\nConnection: close\r\n\r\n{}"
+        "HTTP/1.1 #{status}\r\nContent-Type: application/json\r\n" \
+        "Content-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}"
       )
     rescue IOError, SystemCallError, RuntimeError
       # listener closed / peer gone: the example's assertion reports the gap
@@ -132,6 +134,43 @@ RSpec.describe "create request as serialized by the native layer" do
     body
   ensure
     api&.close
+  end
+
+  describe "#wait_for_status observations" do
+    def cloud_record(status, id: "original")
+      {id: id, org_id: "fixture-org", name: "wire-probe", slug: "wire-probe",
+       status: status, ephemeral: false, created_at: "2026-01-01T00:00:00Z"}
+    end
+
+    it "returns the matching record even if the next observation would be stopped" do
+      api = CloudRequestSpec::FakeCloudApi.new(responses: [
+        cloud_record("running"), cloud_record("starting"),
+        cloud_record("running"), cloud_record("stopped")
+      ])
+      with_proxy_env_cleared do
+        Microsandbox.with_backend(:cloud, url: api.url, api_key: "test-key") do
+          sandbox = Microsandbox::Sandbox.create("wire-probe", image: "alpine")
+          expect(sandbox.wait_for_status(:running).status).to eq(:running)
+          expect(sandbox.status).to eq(:stopped)
+        end
+      end
+    ensure
+      api&.close
+    end
+
+    it "rejects a same-name replacement observed while waiting" do
+      api = CloudRequestSpec::FakeCloudApi.new(responses: [
+        cloud_record("running"), cloud_record("starting"), cloud_record("running", id: "replacement")
+      ])
+      with_proxy_env_cleared do
+        Microsandbox.with_backend(:cloud, url: api.url, api_key: "test-key") do
+          sandbox = Microsandbox::Sandbox.create("wire-probe", image: "alpine")
+          expect { sandbox.wait_for_status(:running) }.to raise_error(Microsandbox::SandboxReplacedError)
+        end
+      end
+    ensure
+      api&.close
+    end
   end
 
   # Cloud has no deny-response configuration (upstream
