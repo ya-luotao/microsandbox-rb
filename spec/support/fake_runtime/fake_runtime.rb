@@ -161,15 +161,13 @@ module FakeRuntime
       log_lines.any? { |l| l.start_with?(prefix) && l.include?(text) }
     end
 
-    # `hang` exec sessions the relay opened / connections that closed while
-    # still carrying one (each exec_stream owns one agent connection, so a
-    # dropped ExecHandle shows up as exactly one such disconnect).
+    # `hang` sessions opened and ended on the shared agent connection.
     def exec_sessions_opened(since: 0)
       log_text(since: since).scan(/exec\.request id=\d+ cmd="hang"/).size
     end
 
     def exec_sessions_closed(since: 0)
-      log_text(since: since).scan(/client disconnected \(live exec sessions at disconnect: \[\d+\]/).size
+      log_text(since: since).scan(/exec\.session ended id=\d+ cmd="hang"/).size
     end
 
     # ---- processes --------------------------------------------------------

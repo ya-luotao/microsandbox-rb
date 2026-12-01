@@ -130,9 +130,8 @@ module Microsandbox
       if version
         opts["version"] = version.to_s
         unless version.to_s.delete_prefix("v") == sdk_runtime_version
-          warn "[microsandbox] setup(version: #{version.to_s.inspect}): this SDK launches only runtime " \
-               "#{sdk_runtime_version}; a #{version.to_s.delete_prefix("v")} runtime will be refused " \
-               "at every local sandbox start"
+          warn "[microsandbox] setup(version: #{version.to_s.inspect}): the bundled runtime is " \
+               "#{sdk_runtime_version}; other releases must satisfy the launch capability checks"
         end
       end
       opts["force"] = true if force
@@ -163,8 +162,8 @@ module Microsandbox
     end
 
     # Make sure local sandboxes can start: the runtime pair resolves and its
-    # `msb` is exactly the version this SDK was built for (runtime v0.7 refuses
-    # every other one at launch). Called automatically by {Sandbox.create},
+    # `msb` matches the version this SDK bundles, or an explicit override
+    # has been reported for the caller to check. Called automatically by {Sandbox.create},
     # {Sandbox.start} and the other calls that boot a microVM, so a freshly
     # installed gem gets a working runtime without a manual {install} step.
     #
@@ -179,7 +178,7 @@ module Microsandbox
     # - the runtime home's own `msb` is another version: warn, then
     #   `install(force: true)` replaces the pair;
     # - another source (`MSB_PATH`, configured paths) is another version:
-    #   never touched — warn that every local start will be refused;
+    #   never touched — warn about the version mismatch;
     # - a partial pair: raise with the files to delete or the variable to set.
     #
     # The local backend reads its runtime configuration (`MSB_HOME`,
@@ -563,7 +562,7 @@ module Microsandbox
       false
     end
 
-    # "0.7.14", the runtime version this SDK launches.
+    # The runtime version bundled with this SDK.
     def sdk_runtime_version = RUNTIME_VERSION.delete_prefix("v")
 
     # The state of the runtime home itself — the exact two files the resolver
@@ -647,7 +646,7 @@ module Microsandbox
     # and will not touch.
     def warn_runtime_mismatch(info)
       warn "[microsandbox] runtime #{info.version || "no embedded version (pre-0.7 msb or a wrapper script)"} " \
-           "at #{info.msb_path} ≠ SDK #{sdk_runtime_version}: every local sandbox start will be refused"
+           "at #{info.msb_path} ≠ bundled runtime #{sdk_runtime_version}: launch compatibility is not guaranteed"
     end
   end
 

@@ -8,6 +8,20 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 
 ## [Unreleased]
 
+## [0.19.0]
+
+- Adopt upstream runtime `v0.8.4` and its matching official host binaries.
+- Route Ruby sandbox, image, snapshot and volume operations through retained
+  contexts. Keep the Ruby API's backend selection, status symbols and
+  paginated catalog results.
+- Check explicit runtime overrides against upstream launch capabilities. An
+  explicit denial-response format still requires matching support.
+- Expose `Sandbox#local_runtime_version` for boot attribution from the local
+  context's selected executable.
+- Back up the catalog and matching state before the first run on 0.8.4.
+  Test restore and downgrade with an isolated copy, following the
+  [upstream migration guide](https://github.com/superradcompany/microsandbox/blob/v0.8.4/docs/migrations/v0.8.mdx).
+
 ## [0.18.0] - 2026-11-10
 
 Adopts upstream runtime `v0.7.14` (from `v0.6.18`). **Breaking.** Runtime
@@ -1954,7 +1968,8 @@ microsandbox runtime, aligned with the official Python/Node/Go SDKs.
   core crate has Apple-native deps). Until precompiled gems are published,
   installing from source requires a Rust toolchain (stable >= 1.91).
 
-[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.17.5...v0.18.0
 [0.17.5]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.17.3...v0.17.4

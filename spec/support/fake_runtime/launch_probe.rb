@@ -24,6 +24,7 @@ begin
   sandbox = Microsandbox::Sandbox.create(name, image: FakeRuntime.rootfs, **opts)
   report[:outcome] = "created"
   report[:echo] = sandbox.exec("echo", ["ok"]).stdout
+  report[:local_runtime_version] = sandbox.local_runtime_version
   sandbox.stop
 rescue Microsandbox::Error => e
   report[:outcome] = "error"

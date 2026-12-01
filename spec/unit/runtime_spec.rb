@@ -549,7 +549,7 @@ RSpec.describe "Microsandbox runtime helpers" do
 
     def resolves(info) = allow(Microsandbox).to receive(:backend_runtime_info).and_return(info)
 
-    def mismatch_warning = /every local sandbox start will be refused/
+    def mismatch_warning = /launch compatibility is not guaranteed/
 
     context "with auto-install on" do
       before { with_auto_install(false) }
@@ -572,7 +572,7 @@ RSpec.describe "Microsandbox runtime helpers" do
       end
 
       # Issue #18: a stale runtime left in the home must be replaced, not
-      # launched (v0.7 refuses it at every start).
+      # validated at launch by the runtime capability check.
       [[nil, /with no embedded version \(pre-0\.7 msb or a wrapper script\)/], ["0.7.2", /0\.7\.2/]].each do |version, wording|
         it "force-reinstalls a stale home runtime (#{version.inspect})" do
           resolves(runtime_info(origin: :home, version: version, msb: "/home/u/.microsandbox/bin/msb"))
@@ -609,7 +609,7 @@ RSpec.describe "Microsandbox runtime helpers" do
           expect(Microsandbox).not_to have_received(:bootstrap_install)
           expect(Microsandbox::Native).not_to have_received(:install_backend_runtime)
           expect(Microsandbox).to have_received(:warn)
-            .with("[microsandbox] runtime 0.7.2 at /opt/rt/bin/msb ≠ SDK #{sdk_runtime}: every local sandbox start will be refused").once
+            .with("[microsandbox] runtime 0.7.2 at /opt/rt/bin/msb ≠ bundled runtime #{sdk_runtime}: launch compatibility is not guaranteed").once
         end
       end
 
@@ -618,7 +618,7 @@ RSpec.describe "Microsandbox runtime helpers" do
         Microsandbox.ensure_runtime!
         expect(Microsandbox).to have_received(:warn).with(
           "[microsandbox] runtime no embedded version (pre-0.7 msb or a wrapper script) at /opt/old/msb ≠ " \
-          "SDK #{sdk_runtime}: every local sandbox start will be refused"
+          "bundled runtime #{sdk_runtime}: launch compatibility is not guaranteed"
         )
       end
 

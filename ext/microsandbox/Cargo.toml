@@ -8,7 +8,7 @@ description = "Ruby SDK native extension for microsandbox — secure, fast micro
 # returns this via env!("CARGO_PKG_VERSION") and version_spec.rb asserts equality.
 # The core-crate dependencies below stay on their own tag, which is
 # Microsandbox::RUNTIME_VERSION and moves independently of this version.
-version = "0.18.0"
+version = "0.19.0"
 authors = ["Super Rad Company <development@superrad.company>"]
 repository = "https://github.com/superradcompany/microsandbox"
 license = "Apache-2.0"
@@ -59,13 +59,13 @@ libc = "0.2"
 # `microsandbox-network` is a direct dependency only for its builder/config
 # types; `default-features = false` keeps its packet-processing engine out of
 # this extension (the SDK depends on it the same way).
-microsandbox = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.7.14", default-features = false, features = ["cloud", "keyring", "local", "net", "ssh"] }
-microsandbox-network = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.7.14", default-features = false }
+microsandbox = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.8.4", default-features = false, features = ["cloud", "keyring", "local", "net", "ssh"] }
+microsandbox-network = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.8.4", default-features = false }
 # `microsandbox-utils` is a direct dependency only for `msb_binary_filename` /
 # `libkrunfw_filename`, which the SDK does not re-export: the runtime-home
 # self-check (`Native.runtime_home_pair`) must name exactly the files the
 # resolver's `runtime_in_home` expects. Already in the dependency graph.
-microsandbox-utils = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.7.14" }
+microsandbox-utils = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.8.4" }
 
 # Async core bridged to Ruby's synchronous API via a blocking tokio runtime.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }

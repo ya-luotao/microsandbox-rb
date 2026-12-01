@@ -6,7 +6,9 @@
 //! Signal/kill go through a cloned `ExecControl` so they never contend with an
 //! in-flight `recv`. Stdin (when piped) is exposed as a separate `ExecSink`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use magnus::{method, prelude::*, Error, RHash, RModule, RString, Ruby};
 use tokio::sync::Mutex;
@@ -24,8 +26,37 @@ pub struct ExecHandle {
 /// Everything of an exec session that is bound to the creating process.
 struct ExecParts {
     handle: Arc<Mutex<microsandbox::ExecHandle>>,
-    control: microsandbox::ExecControl,
+    lifetime: Arc<ExecLifetime>,
     stdin: std::sync::Mutex<Option<Arc<microsandbox::sandbox::exec::ExecSink>>>,
+}
+
+struct ExecLifetime {
+    control: microsandbox::ExecControl,
+    terminal: AtomicBool,
+}
+
+impl ExecLifetime {
+    fn record_completion<T>(&self, result: &Result<T, microsandbox::MicrosandboxError>) {
+        use microsandbox::MicrosandboxError::{ExecFailed, ExecTimeout};
+        if matches!(result, Ok(_) | Err(ExecFailed(_) | ExecTimeout(_))) {
+            self.terminal.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for ExecLifetime {
+    fn drop(&mut self) {
+        if self.terminal.load(Ordering::Relaxed) {
+            return;
+        }
+        // In v0.8 the VM retains the connection independently of this
+        // session. Terminate only when both the reader and any extracted
+        // stdin sink are gone. Both owners carry a ForkGuarded value.
+        let control = self.control.clone();
+        crate::runtime::runtime().spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(5), control.kill()).await;
+        });
+    }
 }
 
 impl ExecHandle {
@@ -39,7 +70,10 @@ impl ExecHandle {
                 "Microsandbox::ExecHandle",
                 ExecParts {
                     handle: Arc::new(Mutex::new(handle)),
-                    control,
+                    lifetime: Arc::new(ExecLifetime {
+                        control,
+                        terminal: AtomicBool::new(false),
+                    }),
                     stdin: std::sync::Mutex::new(stdin),
                 },
             ),
@@ -53,16 +87,29 @@ impl ExecHandle {
 
     /// Next event as a Hash, or nil when the stream ends.
     fn recv(&self) -> Result<Option<RHash>, Error> {
-        let inner = Arc::clone(&self.inner.get()?.handle);
-        let event = block_on(async move { inner.lock().await.recv().await })?;
+        let parts = self.inner.get()?;
+        let event = block_on(async {
+            let event = parts.handle.lock().await.recv().await;
+            if matches!(
+                event,
+                Some(microsandbox::ExecEvent::Exited { .. } | microsandbox::ExecEvent::Failed(_))
+            ) {
+                parts.lifetime.terminal.store(true, Ordering::Relaxed);
+            }
+            event
+        })?;
         Ok(event.map(exec_event_to_hash))
     }
 
     /// Block until exit; returns {exit_code, success}.
     fn wait(&self) -> Result<RHash, Error> {
-        let inner = Arc::clone(&self.inner.get()?.handle);
-        let status =
-            block_on(async move { inner.lock().await.wait().await })?.map_err(error::to_ruby)?;
+        let parts = self.inner.get()?;
+        let status = block_on(async {
+            let result = parts.handle.lock().await.wait().await;
+            parts.lifetime.record_completion(&result);
+            result
+        })?
+        .map_err(error::to_ruby)?;
         let hash = ruby().hash_new();
         hash.aset("exit_code", status.code)?;
         hash.aset("success", status.success)?;
@@ -71,22 +118,26 @@ impl ExecHandle {
 
     /// Drain the stream and return a collected exec-output Hash.
     fn collect(&self) -> Result<RHash, Error> {
-        let inner = Arc::clone(&self.inner.get()?.handle);
-        let output =
-            block_on(async move { inner.lock().await.collect().await })?.map_err(error::to_ruby)?;
+        let parts = self.inner.get()?;
+        let output = block_on(async {
+            let result = parts.handle.lock().await.collect().await;
+            parts.lifetime.record_completion(&result);
+            result
+        })?
+        .map_err(error::to_ruby)?;
         crate::sandbox::exec_output_to_hash(output)
     }
 
     fn signal(&self, sig: i32) -> Result<(), Error> {
-        block_on(self.inner.get()?.control.signal(sig))?.map_err(error::to_ruby)
+        block_on(self.inner.get()?.lifetime.control.signal(sig))?.map_err(error::to_ruby)
     }
 
     fn kill(&self) -> Result<(), Error> {
-        block_on(self.inner.get()?.control.kill())?.map_err(error::to_ruby)
+        block_on(self.inner.get()?.lifetime.control.kill())?.map_err(error::to_ruby)
     }
 
     fn resize(&self, rows: u16, cols: u16) -> Result<(), Error> {
-        block_on(self.inner.get()?.control.resize(rows, cols))?.map_err(error::to_ruby)
+        block_on(self.inner.get()?.lifetime.control.resize(rows, cols))?.map_err(error::to_ruby)
     }
 
     /// The stdin sink (only the first call returns it; nil afterwards or if
@@ -95,25 +146,36 @@ impl ExecHandle {
         let parts = self.inner.get()?;
         let mut guard = parts.stdin.lock().expect("exec stdin mutex poisoned");
         Ok(guard.take().map(|sink| ExecSink {
-            inner: ForkGuarded::new("Microsandbox::ExecStdin", sink),
+            inner: ForkGuarded::new(
+                "Microsandbox::ExecStdin",
+                ExecSinkParts {
+                    sink,
+                    _lifetime: Arc::clone(&parts.lifetime),
+                },
+            ),
         }))
     }
 }
 
 #[magnus::wrap(class = "Microsandbox::Native::ExecSink", free_immediately, size)]
 pub struct ExecSink {
-    inner: ForkGuarded<Arc<microsandbox::sandbox::exec::ExecSink>>,
+    inner: ForkGuarded<ExecSinkParts>,
+}
+
+struct ExecSinkParts {
+    sink: Arc<microsandbox::sandbox::exec::ExecSink>,
+    _lifetime: Arc<ExecLifetime>,
 }
 
 impl ExecSink {
     fn write(&self, data: RString) -> Result<(), Error> {
         // Copy out while holding the GVL (see sandbox::fs_write for the rationale).
         let bytes = unsafe { data.as_slice() }.to_vec();
-        block_on(self.inner.get()?.write(&bytes))?.map_err(error::to_ruby)
+        block_on(self.inner.get()?.sink.write(&bytes))?.map_err(error::to_ruby)
     }
 
     fn close(&self) -> Result<(), Error> {
-        block_on(self.inner.get()?.close())?.map_err(error::to_ruby)
+        block_on(self.inner.get()?.sink.close())?.map_err(error::to_ruby)
     }
 }
 

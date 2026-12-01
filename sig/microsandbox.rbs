@@ -395,6 +395,7 @@ module Microsandbox
     def restart: (?force: bool, ?timeout: Numeric?, ?detached: bool) -> Sandbox
     def destroy: (?force: bool, ?timeout: Numeric?) -> nil
     def status: () -> Symbol
+    def local_runtime_version: () -> String?
     def owns_lifecycle?: () -> bool
     def detach: () -> nil
   end

@@ -25,6 +25,7 @@ RSpec.describe "fake runtime: a fresh runtime home", :fake_runtime do
       report = JSON.parse(out.lines.last)
       expect(report["outcome"]).to eq("created"), report.inspect
       expect(report["echo"]).to eq("ok\n")
+      expect(report["local_runtime_version"]).to eq(Microsandbox::RUNTIME_VERSION.delete_prefix("v"))
       # Upstream's OCI path uses a plain create_dir_all: 0777 less the umask.
       expect(report["sandboxes_mode"]).to eq(0o777 & ~File.umask)
     end

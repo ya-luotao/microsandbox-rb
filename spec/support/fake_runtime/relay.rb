@@ -51,6 +51,7 @@ FLAG_TERMINAL = 1
 BOOT_DELAY = ENV["FAKE_RELAY_BOOT_DELAY"].to_f
 CONN_DELAY = ENV["FAKE_RELAY_CONN_DELAY"].to_f
 FS_ACK_DELAY = ENV["FAKE_RELAY_FS_ACK_DELAY"].to_f
+EXEC_ACK_DELAY = ENV["FAKE_RELAY_EXEC_ACK_DELAY"].to_f
 
 launch = JSON.parse(IO.for_fd(CONFIG_FD, autoclose: false).read)
 sock_path = launch.fetch("agent_sock")
@@ -65,6 +66,16 @@ log "started; args=#{JSON.generate(ARGV)} agent_sock=#{sock_path} lifecycle_lock
 FileUtils.mkdir_p(File.dirname(sock_path))
 File.unlink(sock_path) if File.exist?(sock_path)
 server = UNIXServer.new(sock_path)
+
+# v0.8 binds ownership to the run row published by the runtime. The relay
+# stands in for that runtime, so register this process before signaling ready.
+sandbox_id = Integer(ARGV.fetch(ARGV.index("--sandbox-id") + 1), 10)
+catalog = File.join(File.dirname(LOG.path), "db", "msb.db")
+raise "fake runtime catalog is missing" unless File.file?(catalog)
+
+insert = "INSERT INTO run (sandbox_id, pid, status, started_at) " \
+  "VALUES (#{sandbox_id}, #{Process.pid}, 'Running', datetime('now'))"
+system("sqlite3", "-batch", "-bail", "-cmd", ".timeout 5000", catalog, insert, exception: true)
 
 # Parent watchdog: EOF on fd 97 == the owning SDK process dropped its handle (or
 # died). This line is the structural "the Rust Sandbox value was dropped" signal
@@ -142,6 +153,7 @@ loop do
           cmd = payload["cmd"]
           args = payload["args"] || []
           log "conn#{c}: exec.request id=#{id} cmd=#{cmd.inspect} args=#{args.inspect}"
+          sleep EXEC_ACK_DELAY if EXEC_ACK_DELAY > 0
           send_frame.call(id, 0, "core.exec.started", {"pid" => 4242})
           case cmd
           when "echo"
@@ -178,6 +190,7 @@ loop do
           sig = payload["signal"]
           log "conn#{c}: exec.signal id=#{id} signal=#{sig}"
           if (sess = sessions.delete(id))
+            log "conn#{c}: exec.session ended id=#{id} cmd=#{sess[:cmd].inspect}"
             sess[:thread]&.kill
             send_frame.call(id, FLAG_TERMINAL, "core.exec.exited", {"code" => 128 + sig.to_i})
           end
@@ -187,6 +200,7 @@ loop do
           if sessions[id] && sessions[id][:cmd] == "cat"
             if bytes.empty?
               sessions.delete(id)
+              log "conn#{c}: exec.session ended id=#{id} cmd=\"cat\""
               send_frame.call(id, FLAG_TERMINAL, "core.exec.exited", {"code" => 0})
             else
               send_frame.call(id, 0, "core.exec.stdout", {"data" => MiniCbor::Bytes.new(bytes)})

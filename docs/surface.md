@@ -15,7 +15,9 @@ counterpart, and [DESIGN.md](../DESIGN.md) explains how the layers fit.
   `snapshot`), the cursor-paginated `list`/`list_with` with label filters, and
   the convergent lifecycle (`connect_or_create`, `#id`, `wait_for_status`,
   `restart`, `destroy`, `SandboxHandle#connect_or_start`,
-  `SandboxReplacedError`).
+  `SandboxReplacedError`). `Sandbox#local_runtime_version` reads the
+  executable embedded version from the retained local context. It returns nil
+  for remote contexts or an unversioned executable.
 - **Backend routing** — `set_default_backend`/`with_backend`/
   `default_backend_kind`/`default_backend_info`.
 - **Execution** — `exec`/`shell` (collected and streaming), the default

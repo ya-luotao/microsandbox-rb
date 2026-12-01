@@ -2348,6 +2348,10 @@ module Microsandbox
       @native.status.to_sym
     end
 
+    # Embedded version of the executable selected by this sandbox's local
+    # context. Returns nil for remote sandboxes or an unversioned executable.
+    def local_runtime_version = @native.local_runtime_version
+
     # @return [Boolean] whether this handle owns the sandbox process lifecycle
     #   (i.e. stopping it or dropping the handle terminates the sandbox)
     def owns_lifecycle?

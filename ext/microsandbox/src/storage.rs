@@ -30,8 +30,8 @@ fn diagnose_json(config_json: String, scope_json: String) -> Result<String, Erro
 fn recover_json(name: String, options_json: String) -> Result<String, Error> {
     let options: StorageRecoveryOptions = serde_json::from_str(&options_json)
         .map_err(|e| error::base_error(format!("invalid storage recovery options: {e}")))?;
-    let recovery = block_on(microsandbox::Sandbox::recover_storage(&name, options))?
-        .map_err(error::to_ruby)?;
+    let sandboxes = crate::backend::active_context()?.sandboxes();
+    let recovery = block_on(sandboxes.recover_storage(&name, options))?.map_err(error::to_ruby)?;
     serde_json::to_string(&recovery)
         .map_err(|e| error::base_error(format!("cannot encode the storage recovery result: {e}")))
 }
