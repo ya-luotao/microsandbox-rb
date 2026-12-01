@@ -619,6 +619,25 @@ RSpec.describe "interrupted native calls", :fake_runtime do
     end
   end
 
+  it "keeps an execution alive when only the extracted stdin sink remains" do
+    sandbox = Microsandbox::Sandbox.create(unique_sandbox_name("fr-stdin"), image: rootfs)
+    mark = FakeRuntime.log_mark
+    stdin = sandbox.exec_stream("cat", [], stdin: :pipe).stdin
+    request = wait_for_log(/exec\.request id=\d+ cmd="cat"/, since: mark)
+    session_id = request[/id=(\d+)/, 1]
+
+    FakeRuntime.gc!
+    stdin.write("payload")
+    stdin.close
+
+    wait_for_log(/exec\.stdin id=#{session_id} 7B/, since: mark)
+    wait_for_log(/exec\.stdin id=#{session_id} 0B/, since: mark)
+    wait_for_log(/exec\.session ended id=#{session_id} cmd="cat"/, since: mark)
+    expect(FakeRuntime.log_text(since: mark)).not_to match(/exec\.signal id=#{session_id} /)
+  ensure
+    sandbox&.stop
+  end
+
   describe "an interrupt during FsWriteSink#close" do
     let(:sandbox) do
       FakeRuntime.with_relay_env("FAKE_RELAY_FS_ACK_DELAY" => slow) do

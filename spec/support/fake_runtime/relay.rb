@@ -200,6 +200,7 @@ loop do
           if sessions[id] && sessions[id][:cmd] == "cat"
             if bytes.empty?
               sessions.delete(id)
+              log "conn#{c}: exec.session ended id=#{id} cmd=\"cat\""
               send_frame.call(id, FLAG_TERMINAL, "core.exec.exited", {"code" => 0})
             else
               send_frame.call(id, 0, "core.exec.stdout", {"data" => MiniCbor::Bytes.new(bytes)})
