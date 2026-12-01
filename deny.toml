@@ -15,11 +15,13 @@
 # pinned upstream runtime and cannot be resolved from this repository.
 unmaintained = "workspace"
 
-# Vulnerabilities with NO fixed release to move to at the pinned upstream
-# runtime (Microsandbox::RUNTIME_VERSION). Never add an advisory that has a
+# Advisories without a compatible fix at the pinned upstream runtime
+# (Microsandbox::RUNTIME_VERSION). Never add an advisory that has a
 # compatible fix — update the crate instead — and re-check every entry on each
 # runtime adoption.
 ignore = [
   { id = "RUSTSEC-2023-0071", reason = "rsa 0.10.0-rc.18 (Marvin Attack timing side channel): no patched release exists, 0.9.x and 0.10.0-rc are both affected; pulled in only by the pinned upstream runtime via russh 0.65 / ssh-key. Re-check on the next runtime adoption." },
   { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 (bundled SQLite < 3.54.0 returns uninitialized page-cache memory for a crafted database + sibling -wal pair): the fix is libsqlite3-sys >= 0.39.0, but the pinned upstream runtime's sqlx-sqlite 0.9.0 requires libsqlite3-sys >=0.30.1, <0.38.0, so there is no compatible fixed release. Exploitation needs a less-trusted party to write the catalog database and its -wal; the catalog lives under the SDK home, whose catalog directory is owner-only since runtime v0.7.12 (ancestors that are group/world-writable without the sticky bit are refused). 0.30.1 is also the version upstream ships and the one the macOS lost-catalog-write fix (#1709) was verified against. Re-check on the next runtime adoption." },
+  { id = "RUSTSEC-2026-0543", reason = "Accept the maintenance risk of chrono 0.4.45 while the binding and upstream runtime dependencies require it. The advisory reports unmaintained status and no fixed release. Review by 2027-01-15 or the next upstream runtime adoption, whichever comes first." },
+  { id = "RUSTSEC-2026-0620", reason = "The pinned curve25519-dalek 4.1.3 path is age -> x25519-dalek, which uses X25519 operations excluded by the advisory. The active SSH path uses fixed 5.1.0. Review by 2027-01-15 or the next upstream runtime adoption, whichever comes first. Re-check earlier if age features, enabled operations, or build targets change." },
 ]
