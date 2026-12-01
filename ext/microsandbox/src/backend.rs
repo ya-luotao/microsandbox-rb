@@ -1,70 +1,33 @@
 //! Backend routing: the ambient process-wide backend and its selection surface.
 //!
-//! Mirrors the official Python (`sdk/python/src/lib.rs`) and Node
-//! (`sdk/node-ts/native/runtime_config.rs`) bindings. As of upstream v0.5.8
-//! (PR #754) every operation routes through a [`microsandbox::Backend`]: the
-//! ambient default is a lazily-initialised [`microsandbox::LocalBackend`], and
-//! callers may install a different default process-wide or for a scoped block.
-//!
-//! Local-only operations (image cache, aggregate metrics, `msb` path) need a
-//! concrete `&LocalBackend`; [`local_backend`] resolves the ambient default and
-//! downcasts it, surfacing a clean [`MicrosandboxError::Unsupported`] under a
-//! cloud backend (exactly as the pyo3 `resolve_local` helper does). The backend
-//! selection setters (`set_default_backend` / `with_backend` push-pop /
-//! `default_backend_kind`) deliberately expose only a `kind`/`url`/`api_key`/
-//! `profile` facade — the raw `LocalBackend`/`CloudBackend` builders stay hidden,
-//! matching Python and Node.
+//! The Ruby API retains a process-wide selection. Upstream provides explicit
+//! contexts; each operation binds to the selected context before releasing the
+//! GVL, and each returned handle retains its original context.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use magnus::{function, prelude::*, Error, RModule, Ruby};
-use microsandbox::{Backend, MicrosandboxError, Operation};
+use microsandbox::{Context, MicrosandboxError, Operation};
 
 use crate::error;
 use crate::runtime::{block_on, ProcessIdentity};
 
-/// Resolve the ambient default backend, requiring it to be local.
-///
-/// Returns the `Arc<dyn Backend>` so the caller can keep it alive while
-/// borrowing `&LocalBackend` from it (`as_local()` borrows the `Arc`). Pure
-/// Rust — safe to call inside `block_on` (no Ruby C API), and it returns a raw
-/// `MicrosandboxError` so the Ruby-exception mapping happens *after* `block_on`
-/// re-acquires the GVL. It does not run [`ensure_this_process_backend`] (that
-/// needs the GVL): the `block_on` it executes under already did. Cloud backends yield `Unsupported` for the given
-/// operation (v0.6.8 `Operation`-keyed shape), mirroring pyo3's `resolve_local`.
-pub fn local_backend(op: Operation) -> Result<Arc<dyn Backend>, MicrosandboxError> {
-    let backend = microsandbox::default_backend();
-    if backend.as_local().is_some() {
-        Ok(backend)
-    } else {
-        Err(MicrosandboxError::local_only(op))
-    }
-}
-
-/// Resolve the ambient backend (requiring it to be local), then run `op` with a
-/// borrowed `&LocalBackend` inside the blocking runtime, mapping any core error
-/// to a Ruby exception. Local-only operations (image cache, aggregate metrics)
-/// share this instead of repeating the resolve/downcast dance; the single
-/// `as_local()` unwrap is provably infallible — [`local_backend`] just checked
-/// it and returns the same `Arc` kept alive for the borrow — so it lives here
-/// once rather than at every call site.
+/// Run an operation on the current local context. Capture it while holding the
+/// GVL so fork cannot inherit its selection mutex locked by a Rust worker.
 pub fn with_local_backend<T>(
     operation: Operation,
-    op: impl AsyncFnOnce(&microsandbox::LocalBackend) -> Result<T, MicrosandboxError>,
+    op: impl AsyncFnOnce(&microsandbox::LocalContext) -> Result<T, MicrosandboxError>,
 ) -> Result<T, Error> {
-    block_on(async move {
-        let backend = local_backend(operation)?;
-        let local = backend
-            .as_local()
-            .expect("local_backend() guarantees a local backend");
-        op(local).await
-    })?
-    .map_err(error::to_ruby)
+    let context = active_context()?;
+    let local = context
+        .as_local()
+        .ok_or_else(|| error::to_ruby(MicrosandboxError::local_only(operation)))?;
+    block_on(op(local))?.map_err(error::to_ruby)
 }
 
-/// Build an `Arc<dyn Backend>` from the SDK facade. Ported from pyo3
+/// Build an `Arc<dyn Context>` from the SDK facade. Ported from pyo3
 /// `build_backend` (`sdk/python/src/lib.rs`) / node `build_backend`. Synchronous
 /// (no network I/O): cloud construction only builds the HTTP client. Pure Rust
 /// — it is also called with one of the mutexes below held, where calling into
@@ -75,14 +38,17 @@ fn build_backend(
     url: Option<String>,
     api_key: Option<String>,
     profile: Option<String>,
-) -> Result<Arc<dyn Backend>, MicrosandboxError> {
+) -> Result<Arc<dyn Context>, MicrosandboxError> {
     match kind.trim().to_ascii_lowercase().as_str() {
-        "local" => Ok(Arc::new(microsandbox::LocalBackend::lazy()?)),
+        "local" => Ok(Arc::new(microsandbox::LocalContext::lazy()?)),
         "cloud" => {
             let cloud = match profile {
-                Some(profile) => microsandbox::CloudBackend::from_profile(&profile),
+                Some(profile) => microsandbox::RemoteContext::from_profile(&profile),
                 None => match (url, api_key) {
-                    (Some(url), Some(api_key)) => microsandbox::CloudBackend::new(url, api_key),
+                    (Some(url), Some(api_key)) => microsandbox::RemoteContext::builder()
+                        .url(url)
+                        .api_key(api_key)
+                        .build(),
                     _ => {
                         return Err(MicrosandboxError::InvalidConfig(
                             "cloud backend requires url + api_key or profile".into(),
@@ -103,9 +69,9 @@ fn build_backend(
 //--------------------------------------------------------------------------------------------------
 //
 // `fork(2)` copies only the calling thread. A child of a process that used the
-// SDK inherits the core's process-wide default backend — a `LocalBackend`
+// SDK inherits the extension's process-wide context — a `LocalContext`
 // whose SQLite connections are each served by a worker thread that does not
-// exist in the child, or a `CloudBackend` whose pooled connections belong to
+// exist in the child, or a `RemoteContext` whose pooled connections belong to
 // the parent's dead tokio runtime. Using it hangs (Linux: the pool's 30 s
 // acquire timeout) or kills the process (macOS: waking the missing worker
 // thread traps in libdispatch), and so does DROPPING it, because the
@@ -116,7 +82,7 @@ fn build_backend(
 // swaps it in, and every inherited `Arc` is `mem::forget`-ed — leaked once per
 // forked process — instead of dropped.
 //
-// Locking. The three mutexes below are only ever taken on a Ruby thread that
+// Locking. The selection mutexes below are only ever taken on a Ruby thread that
 // holds the GVL, and nothing that runs while one is held calls into Ruby or
 // releases the GVL (which is why the code under them is pure Rust and Ruby
 // exceptions are built after they are released). Ruby-level `fork` needs the
@@ -143,7 +109,7 @@ enum Selection {
 
 impl Selection {
     /// A fresh backend for this selection, owned by the calling process.
-    fn build(&self) -> Result<Arc<dyn Backend>, MicrosandboxError> {
+    fn build(&self) -> Result<Arc<dyn Context>, MicrosandboxError> {
         match self {
             Selection::Ladder => microsandbox::resolve_default_backend(),
             Selection::Explicit {
@@ -157,8 +123,25 @@ impl Selection {
 }
 
 static SELECTION: Mutex<Selection> = Mutex::new(Selection::Ladder);
+static CONTEXT: Mutex<Option<Arc<dyn Context>>> = Mutex::new(None);
 
-/// The identity of the process whose default backend the core currently holds
+/// Capture the active context on the Ruby thread, with the GVL held.
+pub fn active_context() -> Result<Arc<dyn Context>, Error> {
+    ensure_this_process_backend()?;
+    Ok(lock(&CONTEXT)
+        .get_or_insert_with(microsandbox::configured_context)
+        .clone())
+}
+
+fn swap_context(context: Arc<dyn Context>) -> Option<Arc<dyn Context>> {
+    lock(&CONTEXT).replace(context)
+}
+
+fn set_context(context: Arc<dyn Context>) {
+    drop(swap_context(context));
+}
+
+/// The identity of the process whose default backend the extension currently holds
 /// ([`ProcessIdentity::to_bits`]: pid and fork generation in one word, so it
 /// is read and written whole). 0 = no native operation has touched the
 /// backend in this process lineage.
@@ -173,7 +156,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Make sure the core's default backend belongs to THIS process, rebuilding it
+/// Make sure the selected context belongs to THIS process, rebuilding it
 /// after a fork. Every Ruby-facing entry that can reach the default backend
 /// runs this first: [`crate::runtime::block_on`] for the async operations, and
 /// each synchronous entry that reads the backend itself. (The three that are
@@ -221,7 +204,7 @@ fn adopt_backend(
         return Ok(None);
     }
     if seen == 0 {
-        // Nothing was inherited; the core resolves its default lazily, in this
+        // Nothing was inherited; the extension resolves its default lazily, in this
         // process, on first use.
         BACKEND_OWNER.store(cur_bits, Ordering::Release);
         return Ok(None);
@@ -234,7 +217,7 @@ fn adopt_backend(
         None => lock(&SELECTION).build()?,
     };
     // The inherited default must never be dropped (see above).
-    std::mem::forget(microsandbox::swap_default_backend(fresh));
+    std::mem::forget(swap_context(fresh));
     // Neither may the backends that open `with_backend` scopes saved for their
     // restore. The entries themselves stay — owner and selection — so a scope
     // the parent opened can still be closed here (see `pop_default_backend`).
@@ -270,7 +253,7 @@ fn set_default_backend(
     {
         return Ok(());
     }
-    microsandbox::set_default_backend(selection.build().map_err(error::to_ruby)?);
+    set_context(selection.build().map_err(error::to_ruby)?);
     *lock(&SELECTION) = selection;
     Ok(())
 }
@@ -292,7 +275,7 @@ struct Scope {
     /// this process's own: a forked child took it out to leak it, or the push
     /// was the child's first use of the backend and replaced an inherited
     /// default ([`adopt_backend`]). The pop then rebuilds from `selection`.
-    previous: Option<Arc<dyn Backend>>,
+    previous: Option<Arc<dyn Context>>,
     /// How that previous backend had been chosen: what a rebuild starts from,
     /// and what `SELECTION` goes back to when the scope closes.
     selection: Selection,
@@ -325,10 +308,12 @@ fn push_default_backend(
         // default had been chosen.
         Some(inherited) => (None, inherited),
         None => {
-            let previous =
-                microsandbox::swap_default_backend(selection.build().map_err(error::to_ruby)?);
+            // Freeze the previous ambient choice even when this is the first
+            // scoped call. Restoring the scope must not re-read changed config.
+            active_context()?;
+            let previous = swap_context(selection.build().map_err(error::to_ruby)?);
             let before = std::mem::replace(&mut *lock(&SELECTION), selection);
-            (Some(previous), before)
+            (previous, before)
         }
     };
     let token = NEXT_BACKEND_SCOPE.fetch_add(1, Ordering::Relaxed);
@@ -387,7 +372,7 @@ fn pop_default_backend(token: u32) -> Result<(), Error> {
 
     match scope.previous {
         // Opened and closed in the same process: put the saved backend back.
-        Some(previous) if scope.owner == cur => microsandbox::set_default_backend(previous),
+        Some(previous) if scope.owner == cur => set_context(previous),
         // No backend of this process's own was saved (see `Scope::previous`):
         // restore one built here from how the saved one had been chosen. On
         // failure the temporary backend stays installed (see above). The
@@ -401,7 +386,7 @@ fn pop_default_backend(token: u32) -> Result<(), Error> {
             // An inherited `Arc` would be leaked either way.
             std::mem::forget(previous);
             let fresh = scope.selection.build().map_err(error::to_ruby)?;
-            std::mem::forget(microsandbox::swap_default_backend(fresh));
+            std::mem::forget(swap_context(fresh));
         }
     }
     *lock(&SELECTION) = scope.selection;
@@ -413,15 +398,14 @@ fn pop_default_backend(token: u32) -> Result<(), Error> {
 /// failed to resolve reports `BackendKind::Cloud` from `kind()` (upstream's
 /// "safe intent marker"), so `kind()` alone would misreport a configuration
 /// error as a cloud backend; `info()` returns the error instead.
-fn active_backend_info() -> Result<microsandbox::BackendInfo, Error> {
-    ensure_this_process_backend()?;
-    microsandbox::default_backend_info().map_err(error::to_ruby)
+fn active_backend_info() -> Result<microsandbox::ContextInfo, Error> {
+    active_context()?.info().map_err(error::to_ruby)
 }
 
-fn kind_str(kind: microsandbox::BackendKind) -> &'static str {
+fn kind_str(kind: microsandbox::ContextKind) -> &'static str {
     match kind {
-        microsandbox::BackendKind::Local => "local",
-        microsandbox::BackendKind::Cloud => "cloud",
+        microsandbox::ContextKind::Local => "local",
+        microsandbox::ContextKind::Remote => "cloud",
     }
 }
 

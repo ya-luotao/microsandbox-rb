@@ -128,10 +128,10 @@ RSpec.describe "guards no other spec pins" do
     end
 
     # The v0.7 launch contract accepts only an msb of exactly the SDK's runtime.
-    it "warns that any other runtime version will be refused at every start" do
+    it "warns that another runtime version must meet the launch capability checks" do
       Microsandbox.setup(version: "0.6.18")
       expect(Microsandbox).to have_received(:warn).with(
-        a_string_matching(/setup\(version: "0\.6\.18"\).*only runtime #{Regexp.escape(Microsandbox::RUNTIME_VERSION.delete_prefix("v"))}.*refused at every local sandbox start/)
+        a_string_matching(/setup\(version: "0\.6\.18"\).*bundled runtime is #{Regexp.escape(Microsandbox::RUNTIME_VERSION.delete_prefix("v"))}.*launch capability checks/)
       )
     end
 

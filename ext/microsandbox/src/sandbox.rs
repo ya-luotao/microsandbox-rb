@@ -22,9 +22,9 @@ use microsandbox::sandbox::{
     AttachOptionsBuilder, DestroyOptions, DiskImageFormat, EnvVar, ExternalMountRestorePolicy,
     FlatClone, FsEntry, FsEntryKind, FsMetadata, HostPermissions, HttpDenyResponseFormat,
     MountBuilder, Patch, PullPolicy, PullProgress, PullProgressHandle, RestartOptions,
-    RlimitResource, RootDiskBuilder, SandboxBuilder, SandboxHandle, SandboxMetrics,
-    SandboxModificationBuilder, SandboxModificationPatch, SandboxStatus, SandboxStopResult,
-    SecretBuilder, SecretModificationPatch, SecretSource, SecurityProfile, StatVirtualization,
+    RlimitResource, RootDiskBuilder, SandboxBuilder, SandboxMetrics, SandboxModificationBuilder,
+    SandboxModificationPatch, SandboxRecord, SandboxStatus, SandboxStopResult, SecretBuilder,
+    SecretModificationPatch, SecretSource, SecurityProfile, StatVirtualization,
 };
 use microsandbox::snapshot::SnapshotReference;
 use microsandbox::LogLevel;
@@ -69,8 +69,7 @@ use crate::stream::{LogStream, MetricsStream};
 /// `RuntimeNotInstalledError` and must leave the home untouched. A no-op for
 /// a cloud backend and on the OCI path (the directory then already exists).
 fn prepare_local_sandboxes_dir() -> Result<(), Error> {
-    crate::backend::ensure_this_process_backend()?;
-    let backend = microsandbox::default_backend();
+    let backend = crate::backend::active_context()?;
     let Some(local) = backend.as_local() else {
         return Ok(());
     };
@@ -160,7 +159,7 @@ impl Sandbox {
         // `Sandbox::builder` reads the default backend synchronously (it
         // overlays the local backend's global config), before any `block_on`.
         crate::backend::ensure_this_process_backend()?;
-        let mut b = microsandbox::Sandbox::builder(name);
+        let mut b = crate::backend::active_context()?.sandboxes().builder(name);
         // Relative host paths are anchored to the current directory here, once,
         // before the core persists them (see host_path.rs).
         let host_paths = HostPaths::for_default_backend()?;
@@ -326,10 +325,10 @@ impl Sandbox {
             b = b.registry(move |r| rc.apply(r));
         }
         if let Some(secs) = conv::opt::<u64>(opts, "max_duration")? {
-            b = b.max_duration(secs);
+            b = b.max_duration(Duration::from_secs(secs));
         }
         if let Some(secs) = conv::opt::<u64>(opts, "idle_timeout")? {
-            b = b.idle_timeout(secs);
+            b = b.idle_timeout(Duration::from_secs(secs));
         }
         for (host, guest) in conv::opt_port_map(opts, "ports_udp")? {
             b = b.port_udp(host, guest);
@@ -609,7 +608,10 @@ impl Sandbox {
         };
         let name = conv::opt_string(opts, "name")?
             .ok_or_else(|| error::base_error("restore needs name: (the new sandbox name)"))?;
-        let mut b = microsandbox::Sandbox::restore_ref(reference).name(name);
+        let mut b = crate::backend::active_context()?
+            .sandboxes()
+            .restore_ref(reference)
+            .name(name);
         if let Some(v) = conv::opt_u8(opts, "cpus")? {
             b = b.cpus(v);
         }
@@ -623,10 +625,10 @@ impl Sandbox {
             b = b.log_level(log_level_from_str(&level)?);
         }
         if let Some(secs) = conv::opt::<u64>(opts, "max_duration")? {
-            b = b.max_duration(secs);
+            b = b.max_duration(Duration::from_secs(secs));
         }
         if let Some(secs) = conv::opt::<u64>(opts, "idle_timeout")? {
-            b = b.idle_timeout(secs);
+            b = b.idle_timeout(Duration::from_secs(secs));
         }
         for (guest, spec) in parse_volumes(opts, host_paths)? {
             b = b.volume(guest, move |mb| spec.apply(mb));
@@ -667,10 +669,11 @@ impl Sandbox {
     /// Restart a previously-defined sandbox by name.
     fn start(name: String, opts: RHash) -> Result<Sandbox, Error> {
         let detached = conv::opt_bool(opts, "detached")?;
+        let sandboxes = crate::backend::active_context()?.sandboxes();
         let inner = if detached {
-            block_on(microsandbox::Sandbox::start_detached(&name))?.map_err(error::to_ruby)?
+            block_on(sandboxes.start_detached(&name))?.map_err(error::to_ruby)?
         } else {
-            block_on(microsandbox::Sandbox::start(&name))?.map_err(error::to_ruby)?
+            block_on(sandboxes.start(&name))?.map_err(error::to_ruby)?
         };
         Ok(Sandbox::from_inner(inner))
     }
@@ -678,16 +681,41 @@ impl Sandbox {
     /// A controllable handle for a sandbox by name (running or not). Carries
     /// metadata accessors and the full lifecycle surface (see `SbHandle`).
     fn get(name: String) -> Result<SbHandle, Error> {
-        let handle = block_on(microsandbox::Sandbox::get(&name))?.map_err(error::to_ruby)?;
+        let context = crate::backend::active_context()?;
+        let handle =
+            block_on(context.sandbox_ops().get(context.clone(), &name))?.map_err(error::to_ruby)?;
         Ok(SbHandle::from_inner(handle))
     }
 
-    /// Convert one `SandboxPage` into a `{ "sandboxes" => [SbHandle], "next_cursor" => String|nil }`
-    /// Ruby Hash (v0.6.8 paginated listing contract).
-    fn page_to_hash(page: microsandbox::sandbox::SandboxPage) -> Result<RHash, Error> {
+    /// First page of controllable handles.
+    fn list() -> Result<RHash, Error> {
+        Self::list_with(ruby().hash_new())
+    }
+
+    /// One page of catalog observations plus its opaque continuation cursor.
+    fn list_with(opts: RHash) -> Result<RHash, Error> {
+        let context = crate::backend::active_context()?;
+        let mut query = microsandbox::SandboxListBuilder::default()
+            .labels(conv::opt_string_map(opts, "labels")?);
+        if let Some(limit) = conv::opt_u32(opts, "limit")? {
+            let max = microsandbox::sandbox::MAX_SANDBOX_LIST_LIMIT;
+            if !(1..=max).contains(&limit) {
+                return Err(error::to_ruby(
+                    microsandbox::MicrosandboxError::InvalidConfig(format!(
+                        "sandbox list limit must be between 1 and {max}"
+                    )),
+                ));
+            }
+            query = query.limit(limit);
+        }
+        if let Some(cursor) = conv::opt_string(opts, "cursor")? {
+            query = query.cursor(cursor);
+        }
+        let page = block_on(context.sandbox_ops().list(context.clone(), query))?
+            .map_err(error::to_ruby)?;
         let arr = ruby().ary_new();
-        for h in page.sandboxes {
-            arr.push(SbHandle::from_inner(h))?;
+        for handle in page.sandboxes {
+            arr.push(SbHandle::from_inner(handle))?;
         }
         let hash = ruby().hash_new();
         hash.aset("sandboxes", arr)?;
@@ -695,36 +723,10 @@ impl Sandbox {
         Ok(hash)
     }
 
-    /// First page of sandboxes (default page size), as a page Hash of
-    /// controllable handles.
-    fn list() -> Result<RHash, Error> {
-        let page = block_on(microsandbox::Sandbox::list())?.map_err(error::to_ruby)?;
-        Self::page_to_hash(page)
-    }
-
-    /// One configured page of sandboxes as a page Hash. `opts` carries an
-    /// optional string→string `labels` map (AND-matched), an optional `limit`
-    /// (1..=100) and an optional opaque `cursor` from a previous page.
-    fn list_with(opts: RHash) -> Result<RHash, Error> {
-        let labels = conv::opt_string_map(opts, "labels")?;
-        let limit = conv::opt_u32(opts, "limit")?;
-        let cursor = conv::opt_string(opts, "cursor")?;
-        let page = block_on(microsandbox::Sandbox::list_with(move |mut b| {
-            if let Some(limit) = limit {
-                b = b.limit(limit);
-            }
-            if let Some(cursor) = cursor {
-                b = b.cursor(cursor);
-            }
-            b.labels(labels)
-        }))?
-        .map_err(error::to_ruby)?;
-        Self::page_to_hash(page)
-    }
-
-    /// Remove a (stopped) sandbox by name.
+    /// Remove a stopped sandbox by name.
     fn remove(name: String) -> Result<(), Error> {
-        block_on(microsandbox::Sandbox::remove(&name))?.map_err(error::to_ruby)
+        let sandboxes = crate::backend::active_context()?.sandboxes();
+        block_on(sandboxes.remove(&name))?.map_err(error::to_ruby)
     }
 
     //----------------------------------------------------------------------
@@ -885,7 +887,23 @@ impl Sandbox {
     fn wait_for_status(&self, status: String) -> Result<SbHandle, Error> {
         let inner = self.inner.get()?;
         let status = sandbox_status_from_str(&status)?;
-        let handle = block_on(inner.wait_for_status(status))?.map_err(error::to_ruby)?;
+        let handle = block_on(async {
+            inner.wait_for_status(status).await?;
+            let context = inner.backend();
+            let handle = context
+                .sandbox_ops()
+                .get(context.clone(), inner.name())
+                .await?;
+            if handle.id() != inner.id() {
+                return Err(microsandbox::MicrosandboxError::SandboxReplaced {
+                    name: inner.name().to_owned(),
+                    expected: inner.id().to_string(),
+                    actual: handle.id().to_string(),
+                });
+            }
+            Ok(handle)
+        })?
+        .map_err(error::to_ruby)?;
         Ok(SbHandle::from_inner(handle))
     }
 
@@ -903,6 +921,17 @@ impl Sandbox {
         let inner = self.inner.get()?;
         let options = destroy_options(opts)?;
         block_on(inner.destroy_with(options))?.map_err(error::to_ruby)
+    }
+
+    /// Version embedded in the executable selected by the retained context.
+    fn local_runtime_version(&self) -> Result<Option<String>, Error> {
+        let sandbox = self.inner.get()?;
+        let Some(local) = sandbox.context().as_local() else {
+            return Ok(None);
+        };
+        let runtime =
+            microsandbox::setup::resolve_runtime(local.config()).map_err(error::to_ruby)?;
+        crate::msb_version(runtime.msb_path.to_string_lossy().into_owned())
     }
 
     /// Live status fetched from the backend (a round-trip per call).
@@ -927,8 +956,7 @@ impl Sandbox {
     /// detaching a clone disarms the shared handle just the same.
     fn detach(&self) -> Result<(), Error> {
         let inner = self.inner.get()?.clone();
-        block_on(inner.detach())?;
-        Ok(())
+        block_on(inner.detach())?.map_err(error::to_ruby)
     }
 
     /// Latest metrics snapshot as a Hash.
@@ -2951,11 +2979,11 @@ impl PullSession {
 /// a synchronous snapshot read off the handle (no round-trip).
 #[magnus::wrap(class = "Microsandbox::Native::SandboxHandle", free_immediately, size)]
 pub struct SbHandle {
-    inner: ForkGuarded<SandboxHandle>,
+    inner: ForkGuarded<SandboxRecord>,
 }
 
 impl SbHandle {
-    fn from_inner(inner: SandboxHandle) -> Self {
+    fn from_inner(inner: SandboxRecord) -> Self {
         Self {
             inner: ForkGuarded::new("Microsandbox::SandboxHandle", inner),
         }
@@ -3111,8 +3139,8 @@ impl SbHandle {
     /// with `dest_dir:` for explicit placement.)
     fn snapshot(&self, name: String) -> Result<RHash, Error> {
         let inner = self.inner.get()?;
-        let snap = block_on(inner.snapshot(&name))?.map_err(error::to_ruby)?;
-        Ok(crate::snapshot::snapshot_to_hash(&snap))
+        let result = block_on(inner.snapshot(&name))?.map_err(error::to_ruby)?;
+        crate::snapshot::snapshot_to_hash(&result.checkpoint)
     }
 
     /// Health-check the guest agent without refreshing the idle timer. A stopped
@@ -3266,6 +3294,10 @@ pub fn define(ruby: &Ruby, native: &RModule) -> Result<(), Error> {
     class.define_method("restart", method!(Sandbox::restart, 1))?;
     class.define_method("destroy", method!(Sandbox::destroy, 1))?;
     class.define_method("status", method!(Sandbox::status, 0))?;
+    class.define_method(
+        "local_runtime_version",
+        method!(Sandbox::local_runtime_version, 0),
+    )?;
     class.define_method("owns_lifecycle", method!(Sandbox::owns_lifecycle, 0))?;
     class.define_method("detach", method!(Sandbox::detach, 0))?;
     class.define_method("metrics", method!(Sandbox::metrics, 0))?;

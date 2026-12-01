@@ -66,6 +66,16 @@ FileUtils.mkdir_p(File.dirname(sock_path))
 File.unlink(sock_path) if File.exist?(sock_path)
 server = UNIXServer.new(sock_path)
 
+# v0.8 binds ownership to the run row published by the runtime. The relay
+# stands in for that runtime, so register this process before signaling ready.
+sandbox_id = Integer(ARGV.fetch(ARGV.index("--sandbox-id") + 1), 10)
+catalog = File.join(File.dirname(LOG.path), "db", "msb.db")
+raise "fake runtime catalog is missing" unless File.file?(catalog)
+
+insert = "INSERT INTO run (sandbox_id, pid, status, started_at) " \
+  "VALUES (#{sandbox_id}, #{Process.pid}, 'Running', datetime('now'))"
+system("sqlite3", "-batch", "-bail", "-cmd", ".timeout 5000", catalog, insert, exception: true)
+
 # Parent watchdog: EOF on fd 97 == the owning SDK process dropped its handle (or
 # died). This line is the structural "the Rust Sandbox value was dropped" signal
 # the specs look for.

@@ -257,7 +257,7 @@ RSpec.describe "fork safety (subprocess)" do
     expect_clean(run)
     expect(run[:steps].fetch("child.block")).to include("ok" => false, "error" => "RuntimeError", "message" => "sentinel")
     expect(run[:err]).to include("with_backend could not restore the previous backend: ")
-      .and include("MSB_BACKEND=cloud")
+      .and include("MSB_BACKEND=remote")
     expect(run[:steps]["child.kind"]).to include("ok" => true, "value" => "local")
     expect_instant(run, "child.list1", "parent.close", "parent.after")
   end

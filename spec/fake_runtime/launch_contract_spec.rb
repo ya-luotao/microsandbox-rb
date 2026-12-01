@@ -4,13 +4,13 @@ require "open3"
 require "tmpdir"
 require_relative "fake_runtime_helper"
 
-# The v0.7 launch contract, observed end to end through the real native
+# The runtime launch contract, observed end to end through the real native
 # extension: the core reads the runtime version from the msb executable, probes
 # `msb __launch-protocol` for capabilities, refuses runtimes that lack one the
 # sandbox needs, and launches `msb machine`. Each capability set runs in its own
 # child process (launch_probe.rb), because the local backend captures the msb
 # path once per process.
-RSpec.describe "fake runtime: v0.7 launch contract", :fake_runtime do
+RSpec.describe "fake runtime: runtime launch contract", :fake_runtime do
   let(:probe_script) { File.expand_path("../support/fake_runtime/launch_probe.rb", __dir__) }
   let(:lib_dir) { File.expand_path("../../lib", __dir__) }
 
@@ -44,8 +44,8 @@ RSpec.describe "fake runtime: v0.7 launch contract", :fake_runtime do
     expect(report["relay_args"]).to be_nil, "the runtime was launched anyway: #{report.inspect}"
   end
 
-  it "refuses the default (networked, JSON deny response) sandbox on a runtime without http_deny_json" do
-    report = probe(:no_http_json)
+  it "refuses an explicit JSON deny response on a runtime without http_deny_json" do
+    report = probe(:no_http_json, http: {format: "json"})
     expect(report["outcome"]).to eq("error"), report.inspect
     expect(report["error_class"]).to eq("Microsandbox::UnsupportedError")
     expect(report["message"]).to include("network.http.deny_response")

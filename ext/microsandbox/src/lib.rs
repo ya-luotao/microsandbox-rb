@@ -200,8 +200,7 @@ fn install_options(opts: RHash) -> Result<microsandbox::setup::InstallOptions, E
 /// `effective_runtime_config`, later changes to the environment or the config
 /// file do not reach it.
 fn captured_local_config() -> Result<Option<microsandbox::config::GlobalConfig>, Error> {
-    backend::ensure_this_process_backend()?;
-    let backend = microsandbox::default_backend();
+    let backend = backend::active_context()?;
     Ok(backend.as_local().map(|local| local.config().clone()))
 }
 
@@ -316,8 +315,7 @@ fn set_runtime_libkrunfw_path(path: String) {
 /// no async) — runs on the Ruby thread; resolves the path from the local
 /// backend's config.
 fn resolved_msb_path() -> Result<String, Error> {
-    backend::ensure_this_process_backend()?;
-    let backend = microsandbox::default_backend();
+    let backend = backend::active_context()?;
     // Shim-only entry point with no SDK `Operation` — report the Ruby-facing
     // name (`Microsandbox.runtime_path`), like Python's name-based local_only.
     let local = backend
@@ -352,8 +350,7 @@ fn runtime_selection(config: &microsandbox::config::GlobalConfig) -> (std::path:
 /// bootstrap decision is the backend's. A non-local backend has nothing to
 /// compare.
 fn verify_backend_runtime_config() -> Result<(), Error> {
-    backend::ensure_this_process_backend()?;
-    let backend = microsandbox::default_backend();
+    let backend = backend::active_context()?;
     let Some(local) = backend.as_local() else {
         return Ok(());
     };

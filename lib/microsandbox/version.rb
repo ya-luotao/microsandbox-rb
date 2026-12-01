@@ -8,7 +8,7 @@ module Microsandbox
   # Versioning section of the README for the full gem-to-runtime map. Must equal
   # the native ext's Cargo crate version (`Native.version`), enforced by
   # spec/unit/version_spec.rb.
-  VERSION = "0.18.0"
+  VERSION = "0.19.0"
 
   # The upstream microsandbox runtime release this gem build embeds — the `tag`
   # pinned on every upstream git dep in ext/microsandbox/Cargo.toml. The `msb`
@@ -16,5 +16,5 @@ module Microsandbox
   # sandbox on any other `msb` version. Exposed at runtime as
   # {Microsandbox.runtime_version}. spec/unit/version_spec.rb asserts it stays in
   # sync with the Cargo tag so it can't silently drift out of date.
-  RUNTIME_VERSION = "v0.7.14"
+  RUNTIME_VERSION = "v0.8.4"
 end

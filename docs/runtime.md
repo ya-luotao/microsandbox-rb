@@ -51,19 +51,18 @@ skips the installer entirely and nothing is written to `~/.microsandbox`.
 
 ### One runtime version
 
-Runtime v0.7 launches a local sandbox only when the `msb` executable is
-**exactly** the runtime this SDK embeds (`Microsandbox::RUNTIME_VERSION`); it
-reads the version embedded in the executable, and refuses every other one —
-an older `0.7.x`, a pre-0.7 `msb` (which carries no embedded version), and a
-wrapper script in front of `msb` (likewise unversioned). Before the first local
-sandbox start `Microsandbox.ensure_runtime!` checks the selected runtime:
+The companion gem bundles the exact runtime named by
+`Microsandbox::RUNTIME_VERSION`. Upstream v0.8 checks launch capabilities for
+an explicitly selected executable. Keep its version and firmware paired
+with the SDK for predictable operation. Before the first local sandbox
+start, `Microsandbox.ensure_runtime!` checks the selected runtime:
 
 | Selected runtime | What the SDK does |
 |---|---|
 | this version | nothing |
 | none at all | warns, then `install`s into the runtime home |
 | the runtime home's, another version | warns, then `install(force: true)` replaces the pair in the home |
-| `MSB_PATH`, `runtime_path=`, a configured path — another version | never touched: warns that every local sandbox start will be refused |
+| `MSB_PATH`, `runtime_path=`, a configured path — another version | never touched: warns that launch compatibility is not guaranteed |
 | a partial pair | raises `RuntimeIncompleteError`, naming the files to delete or the variable to set |
 
 With `MICROSANDBOX_NO_AUTO_INSTALL` set nothing is installed or replaced in any
@@ -115,7 +114,7 @@ info = Microsandbox.runtime_info   # => #<Microsandbox::RuntimeInfo origin=home 
 info.origin                        # => :home (:environment, :sdk_package, :configuration, :installed)
 info.msb_path                      # => "/Users/you/.microsandbox/bin/msb"
 info.libkrunfw_path                # => "/Users/you/.microsandbox/lib/libkrunfw.5.dylib"
-info.version                       # => "0.7.14" (nil for a pre-0.7 msb or a wrapper script)
+info.version                       # => "0.8.4" (nil for an unversioned executable)
 info.matches_sdk?                  # => true
 
 Microsandbox.installed?            # => true/false (any complete pair, any version)
@@ -303,9 +302,9 @@ The runtime home (`MSB_HOME`, default `~/.microsandbox`) belongs to one
 runtime line at a time. This gem embeds the runtime named by
 `Microsandbox::RUNTIME_VERSION` and, on first use, installs that version of `msb` into the home — replacing a different version
 that is already there, including a newer `msb` installed by the official CLI.
-In the other direction, a `0.7.x` `msb` migrates the catalog to a newer schema
-the first time it opens it, after which every local call from this gem fails
-with `database schema is newer than this msb binary`. The migration is one-way.
+Opening the home with a newer runtime may upgrade the catalog schema. Keep
+a tested backup of the catalog and matching state. An older runtime may
+refuse the migrated copy.
 
 If the official CLI (or another SDK) on a different runtime line shares the
 machine, give this gem its own home:

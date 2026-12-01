@@ -31,7 +31,7 @@ use std::path::PathBuf;
 
 use magnus::Error;
 use microsandbox::sandbox::{IntoImage, RootfsSource};
-use microsandbox::{BackendKind, MicrosandboxError};
+use microsandbox::{ContextKind, MicrosandboxError};
 
 use crate::error;
 
@@ -56,9 +56,8 @@ impl HostPaths {
     /// so paths pass through untouched — and the create itself then fails with
     /// that configuration error before anything is persisted.
     pub fn for_default_backend() -> Result<Self, Error> {
-        crate::backend::ensure_this_process_backend()?;
         Ok(Self {
-            local: matches!(microsandbox::default_backend().kind(), BackendKind::Local),
+            local: matches!(crate::backend::active_context()?.kind(), ContextKind::Local),
         })
     }
 

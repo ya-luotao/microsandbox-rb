@@ -7,31 +7,31 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use magnus::{function, method, prelude::*, Error, RArray, RHash, RModule, RString, Ruby};
-use microsandbox::volume::VolumeHandle;
-use microsandbox::{Backend, MicrosandboxError};
+use microsandbox::{Context, MicrosandboxError, Volume};
 
 use crate::conv;
 use crate::error;
 use crate::runtime::{block_on, ruby, ForkGuarded};
 use crate::sandbox::{fs_entry_to_hash, fs_metadata_to_hash};
 
-fn handle_to_hash(h: &VolumeHandle) -> RHash {
+fn handle_to_hash(volume: &Volume) -> RHash {
+    let info = volume.observation();
     let hash = ruby().hash_new();
-    let _ = hash.aset("name", h.name().to_string());
-    let _ = hash.aset("kind", h.kind().as_str().to_string());
-    let _ = hash.aset("default", h.is_default());
-    let _ = hash.aset("quota_mib", h.quota_mib());
-    let _ = hash.aset("used_bytes", h.used_bytes());
-    let _ = hash.aset("capacity_bytes", h.capacity_bytes());
-    let _ = hash.aset("disk_format", h.disk_format().map(str::to_string));
-    let _ = hash.aset("disk_fstype", h.disk_fstype().map(str::to_string));
+    let _ = hash.aset("name", info.name);
+    let _ = hash.aset("kind", info.kind.as_str());
+    let _ = hash.aset("default", info.is_default);
+    let _ = hash.aset("quota_mib", info.quota_mib);
+    let _ = hash.aset("used_bytes", info.used_bytes);
+    let _ = hash.aset("capacity_bytes", info.capacity_bytes);
+    let _ = hash.aset("disk_format", info.disk_format);
+    let _ = hash.aset("disk_fstype", info.disk_fstype);
     let _ = hash.aset(
         "created_at_ms",
-        h.created_at().map(|dt| dt.timestamp_millis()),
+        info.created_at.map(|dt| dt.timestamp_millis()),
     );
     let labels = ruby().hash_new();
-    for (k, v) in h.labels().iter() {
-        let _ = labels.aset(k.clone(), v.clone());
+    for (k, v) in info.labels {
+        let _ = labels.aset(k, v);
     }
     let _ = hash.aset("labels", labels);
     hash
@@ -39,7 +39,7 @@ fn handle_to_hash(h: &VolumeHandle) -> RHash {
 
 /// Create a named volume. `opts`: kind ("dir"|"disk"), size_mib, quota_mib, labels.
 fn create(name: String, opts: RHash) -> Result<RHash, Error> {
-    let mut builder = microsandbox::Volume::builder(&name);
+    let mut builder = crate::backend::active_context()?.volumes().builder(&name);
     let kind = conv::opt_string(opts, "kind")?.unwrap_or_else(|| "dir".to_string());
     let size_mib = conv::opt_u32(opts, "size_mib")?;
 
@@ -81,19 +81,22 @@ fn create(name: String, opts: RHash) -> Result<RHash, Error> {
 }
 
 fn get(name: String) -> Result<RHash, Error> {
-    let handle = block_on(microsandbox::Volume::get(&name))?.map_err(error::to_ruby)?;
+    let volumes = crate::backend::active_context()?.volumes();
+    let handle = block_on(volumes.get(&name))?.map_err(error::to_ruby)?;
     Ok(handle_to_hash(&handle))
 }
 
 /// The backend's default volume (v0.6.9). Cloud-backend only — the local
 /// backend rejects it (Unsupported) to avoid accidental host access.
 fn get_default() -> Result<RHash, Error> {
-    let handle = block_on(microsandbox::Volume::get_default())?.map_err(error::to_ruby)?;
+    let volumes = crate::backend::active_context()?.volumes();
+    let handle = block_on(volumes.get_default())?.map_err(error::to_ruby)?;
     Ok(handle_to_hash(&handle))
 }
 
 fn list() -> Result<RArray, Error> {
-    let handles = block_on(microsandbox::Volume::list())?.map_err(error::to_ruby)?;
+    let volumes = crate::backend::active_context()?.volumes();
+    let handles = block_on(volumes.list())?.map_err(error::to_ruby)?;
     let arr = ruby().ary_new();
     for h in handles.iter() {
         arr.push(handle_to_hash(h))?;
@@ -102,7 +105,8 @@ fn list() -> Result<RArray, Error> {
 }
 
 fn remove(name: String) -> Result<(), Error> {
-    block_on(microsandbox::Volume::remove(&name))?.map_err(error::to_ruby)
+    let volumes = crate::backend::active_context()?.volumes();
+    block_on(volumes.remove(&name))?.map_err(error::to_ruby)
 }
 
 /// Volume paths are relative to the volume root and never need a `..` segment,
@@ -130,7 +134,7 @@ fn contained(path: &str) -> Result<&str, Error> {
 pub struct VolumeFs {
     /// The backend this view is bound to — a clone of the creating process's
     /// default backend, so it must not cross a fork.
-    backend: ForkGuarded<Arc<dyn Backend>>,
+    backend: ForkGuarded<Arc<dyn Context>>,
     name: String,
 }
 
@@ -140,9 +144,8 @@ impl VolumeFs {
     /// trait, which yields precise per-operation `Unsupported` errors on
     /// backends that can't serve it — no local-only downcast needed here.
     fn for_volume(name: String) -> Result<VolumeFs, Error> {
-        crate::backend::ensure_this_process_backend()?;
         Ok(VolumeFs {
-            backend: ForkGuarded::new("Microsandbox::VolumeFs", microsandbox::default_backend()),
+            backend: ForkGuarded::new("Microsandbox::VolumeFs", crate::backend::active_context()?),
             name,
         })
     }
