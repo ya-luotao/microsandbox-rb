@@ -260,6 +260,9 @@ jobs:
         env:
           MICROSANDBOX_INTEGRATION: "1"
           MICROSANDBOX_TEST_IMAGE: public.ecr.aws/docker/library/alpine:latest
+          # Runtime v0.8.5 stores literal secrets in the host secret store; the
+          # runner has no D-Bus Secret Service, so use the owner-only file store.
+          MSB_SECRET_STORE: "file"
         run: bundle exec rspec spec/integration --format progress --format json --out rspec-integration.json
 
       # rspec exits 0 when every example is skipped, so a lane whose runtime

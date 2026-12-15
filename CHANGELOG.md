@@ -15,8 +15,8 @@ read the secret store note before upgrading a headless host.
 
 - Adopt upstream runtime `v0.8.5` and its matching official host binaries
   for Linux arm64, Linux x86_64 and macOS arm64. The host-to-guest agent
-  protocol moves from generation 11 to 13, so the SDK, `msb` and the
-  companion gem must all be `0.20.0`. The catalog schema is unchanged.
+  protocol moves from generation 11 to 13, so both gems must be `0.20.0`
+  and `msb` must be `0.8.5`. The catalog schema is unchanged.
 - **Literal secrets move to a host secret store.** A local `create` (or a
   `modify` that adds or rotates a literal `value:`) now writes the value to
   the host secret store and keeps only a reference in `msb.db`. The default

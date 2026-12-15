@@ -114,7 +114,7 @@ info = Microsandbox.runtime_info   # => #<Microsandbox::RuntimeInfo origin=home 
 info.origin                        # => :home (:environment, :sdk_package, :configuration, :installed)
 info.msb_path                      # => "/Users/you/.microsandbox/bin/msb"
 info.libkrunfw_path                # => "/Users/you/.microsandbox/lib/libkrunfw.5.dylib"
-info.version                       # => "0.8.4" (nil for an unversioned executable)
+info.version                       # => "0.8.5" (nil for an unversioned executable)
 info.matches_sdk?                  # => true
 
 Microsandbox.installed?            # => true/false (any complete pair, any version)
