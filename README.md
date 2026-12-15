@@ -214,8 +214,8 @@ share the upstream tag, but the numbers have diverged since and the gem version
 is **not** an indicator of the embedded runtime. Ask the build instead:
 
 ```ruby
-Microsandbox::VERSION          # => "0.19.0"  (the gem's own version)
-Microsandbox.runtime_version   # => "v0.8.4" (the embedded upstream runtime tag)
+Microsandbox::VERSION          # => "0.20.0"  (the gem's own version)
+Microsandbox.runtime_version   # => "v0.8.5" (the embedded upstream runtime tag)
 ```
 
 While the gem is `0.x`, a breaking API change bumps the minor and a fix bumps
@@ -257,6 +257,7 @@ constants against this gem's. Every release records its runtime in
 | `0.17.5` | `v0.6.18` | gem-only security release: dependency updates clear RUSTSEC-2026-0381 to -0410, including the zstd used for image-layer decompression (three zstd advisories remain only on an external-kernel path the runtime never takes, see `CHANGELOG.md`); `SECURITY.md` maps more upstream advisories to gem versions |
 | `0.18.0` | `v0.7.14` | adopts upstream `v0.7.14` (**breaking**): the `msb` runtime must be exactly the SDK's version (a stale home runtime is replaced automatically, other sources are refused); secrets vocabulary (`allow:`/`allow_placeholder_for:`/`substitution:`/`violation_action:`), `secret_violation_action:`; `Sandbox.restore` replaces `create(from_snapshot:)`, `full:` replaces `resumable:`; HTTP denials default to a JSON 403 (`http:` option); one-way catalog migrations and macOS storage recovery for existing sandboxes; Ruby >= 3.3 |
 | `0.19.0` | `v0.8.4` | adopts upstream contexts and checkpoint APIs while preserving Ruby lifecycle handles, status values, and paginated results |
+| `0.20.0` | `v0.8.5` | adopts upstream `v0.8.5`: literal secrets move from the catalog to the host secret store (default OS keyring; set `MSB_SECRET_STORE=file` on hosts without one), live `env`/`workdir` modify, Nagle off on guest TCP relays, hidden xattrs on mounts read as absent |
 
 ## Development
 

@@ -346,6 +346,7 @@ security advisories.
 | `MSB_BACKEND` | `local` or `cloud`; cloud additionally reads `MSB_API_URL` / `MSB_API_KEY` |
 | `MSB_PROFILE` | Select a named profile from the config file |
 | `MSB_CONFIG_PATH` | Override the `~/.microsandbox/config.json` location |
+| `MSB_SECRET_STORE` | Where local sandboxes keep literal secret values: `keyring` (default, the OS credential store) or `file` (owner-only files under `$MSB_HOME/secrets`). Hosts without a credential store, such as Linux containers without a D-Bus Secret Service, need `file`. See [Secrets](configuration.md#where-literal-secret-values-are-stored) |
 | `MICROSANDBOX_NO_AUTO_INSTALL` | Never install or replace the runtime: no first-use download, no upgrade of a stale home runtime |
 | `MICROSANDBOX_INTEGRATION` | Set to `1` to run the integration specs (development only) |
 | `MICROSANDBOX_TEST_IMAGE` | Override the integration-spec image (development only) |

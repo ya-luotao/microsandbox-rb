@@ -8,6 +8,49 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 
 ## [Unreleased]
 
+## [0.20.0]
+
+Adopts upstream runtime `v0.8.5` (from `v0.8.4`). No Ruby API change, but
+read the secret store note before upgrading a headless host.
+
+- Adopt upstream runtime `v0.8.5` and its matching official host binaries
+  for Linux arm64, Linux x86_64 and macOS arm64. The host-to-guest agent
+  protocol moves from generation 11 to 13, so the SDK, `msb` and the
+  companion gem must all be `0.20.0`. The catalog schema is unchanged.
+- **Literal secrets move to a host secret store.** A local `create` (or a
+  `modify` that adds or rotates a literal `value:`) now writes the value to
+  the host secret store and keeps only a reference in `msb.db`. The default
+  store is the OS keyring: Keychain on macOS, the D-Bus Secret Service on
+  Linux. There is no fallback, so on a Linux host without a Secret Service
+  (most containers and CI runners) every `create` with a literal secret
+  fails. Set `MSB_SECRET_STORE=file` (or `"secrets": { "store": "file" }` in
+  `config.json`) in the SDK process's environment there. The file store
+  keeps owner-only plain-text files in `$MSB_HOME/secrets`: keep that
+  directory on the same persistent volume as the catalog, and back it up
+  with it. Sandboxes created earlier keep their inline values; `msb secret
+  migrate` moves them. A catalog written by `v0.8.5` holds store references
+  that `v0.8.4` cannot resolve, so a rollback to `0.19.0` needs the sandboxes
+  recreated or the catalog backup restored. See
+  [Secrets](docs/configuration.md#where-literal-secret-values-are-stored).
+- `modify` applies `env:`, `remove_env:` and `workdir:` changes to a running
+  sandbox live: execs started afterwards see them, so the default
+  `:no_restart` policy no longer refuses them. Adding a secret still needs a
+  restart.
+- Guest-facing TCP relays disable Nagle batching by default. Re-enable it with
+  `network.tcp.nagle` in the host configuration.
+- Hidden extended attributes on bind mounts read as absent instead of
+  `Permission denied`, so `ls -l` and executables on mounts work.
+- Upstream fixes for exec stalls under continuous output, stop and checkpoint
+  teardown races, and host DNS resolver changes.
+- An explicitly selected older runtime (`MSB_PATH`, `runtime_path=`) is
+  refused when restoring a checkpoint that needs restored exec limits or
+  deferred command bindings, two launch capabilities new in `v0.8.5`.
+- Dependencies: `ecdsa` 0.17.1 and `p521` 0.14.1 fix RUSTSEC-2026-0662 and
+  RUSTSEC-2026-0675, and `serde_json` 1.0.157 fixes its three advisories. The
+  `rsa` and `libsqlite3-sys` exceptions are gone: `v0.8.5` ships fixed
+  releases. The `chrono` and `curve25519-dalek` exceptions were re-checked and
+  stay.
+
 ## [0.19.0]
 
 - Adopt upstream runtime `v0.8.4` and its matching official host binaries.
@@ -1968,7 +2011,8 @@ microsandbox runtime, aligned with the official Python/Node/Go SDKs.
   core crate has Apple-native deps). Until precompiled gems are published,
   installing from source requires a Rust toolchain (stable >= 1.91).
 
-[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.17.5...v0.18.0
 [0.17.5]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.17.4...v0.17.5

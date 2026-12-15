@@ -171,6 +171,36 @@ The other per-secret keys:
   sandbox-wide default is the create keyword `secret_violation_action:`
   (upstream default `block_and_log`).
 
+### Where literal secret values are stored
+
+From runtime `v0.8.5` (gem `0.20.0`), a local sandbox no longer keeps a
+literal `value:` in the catalog (`msb.db`). `Sandbox.create`, and a `modify`
+that adds or rotates a literal value, writes it to the host secret store and
+saves only a reference. The guest still sees only the placeholder. Removing
+the sandbox removes its entries.
+
+The store is chosen in this order: an administrator's `managed.json`
+override, then the `MSB_SECRET_STORE` environment variable, then
+`"secrets": { "store": ... }` in `config.json`, then the default:
+
+| Store | Where values live | When to use it |
+|---|---|---|
+| `keyring` (default) | the OS credential store: Keychain on macOS, the D-Bus Secret Service on Linux | desktops and hosts with an unlocked keyring |
+| `file` | owner-only (`0600`) files under `$MSB_HOME/secrets`, in plain text | headless hosts, containers, CI |
+
+There is no fallback. On a Linux host without a Secret Service (most
+containers and CI runners), every `create` with a literal secret fails until
+the process sets `MSB_SECRET_STORE=file` (or the `config.json` setting). Set it
+in the environment of the process that calls the SDK; `msb secret status`
+shows which store is active. With the file store, back up and restore
+`$MSB_HOME/secrets` together with the catalog, and keep it on the same
+persistent volume.
+
+Sandboxes created before `v0.8.5` keep their inline values and keep working.
+`msb secret migrate` moves them into the store; `msb doctor` reports any that
+remain. A catalog written by `v0.8.5` holds store references, which an older
+runtime cannot resolve.
+
 ### Migrating secrets from 0.17.x
 
 Runtime `v0.7` replaced the secrets vocabulary. The old keys raise

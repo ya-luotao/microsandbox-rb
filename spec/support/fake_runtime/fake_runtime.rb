@@ -32,15 +32,18 @@ module FakeRuntime
     attr_reader :home, :log_path, :rootfs
 
     # Capability sets `fake_msb __launch-protocol` can advertise. :default is
-    # what a real v0.7.14 msb reports on a host without nested virtualization;
+    # what a real v0.8.5 msb reports on a host without nested virtualization;
     # the others each withdraw one capability the SDK checks before launch.
     CAPABILITIES = {
-      "storage_reader" => true, "protected_guest_state" => true, "protocols" => [2, 1],
-      "required_restore_backing" => true, "tcp_accept_queue_size" => true,
-      "max_inbound_tcp_connections" => true, "http_deny_message" => true,
-      "http_deny_json" => true, "http_connect_proxy" => true,
-      "http_connect_proxy_auth" => true, "guest_clock" => true, "fs_state_limit" => true,
-      "nested_virt" => false, "exec_limits" => true
+      "configuration_retention" => true, "deferred_command_bindings" => true,
+      "exec_limits" => true, "fs_state_limit" => true, "guest_clock" => true,
+      "header_fields" => true, "http_connect_proxy" => true,
+      "http_connect_proxy_auth" => true, "http_deny_json" => true,
+      "http_deny_message" => true, "max_inbound_tcp_connections" => true,
+      "multi_tenant" => true, "nested_virt" => false, "protected_guest_state" => true,
+      "protocols" => [2, 1], "required_restore_backing" => true,
+      "restored_exec_limits" => true, "storage_reader" => true,
+      "tcp_accept_queue_size" => true, "tcp_nagle" => true
     }.freeze
     CAPABILITY_VARIANTS = {
       default: {},
