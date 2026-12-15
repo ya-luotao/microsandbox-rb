@@ -58,16 +58,22 @@ RSpec.describe "Sandbox live modification & health", :integration do
       expect(applied.applied?).to be(true)
       expect(applied.conflicts).to be_empty
 
-      # env on a RUNNING sandbox requires a restart → the default :no_restart
-      # policy refuses the whole apply (this is the documented all-or-nothing
-      # contract; nothing is partially applied).
-      expect { sb.modify(env: {"TIER" => "prod"}) }.to raise_error(Microsandbox::Error)
+      # env applies live to execs started afterwards (runtime v0.8.5).
+      live_env = sb.modify(env: {"TIER" => "prod"})
+      expect(live_env.applied?).to be(true)
+      expect(sb.exec("sh", ["-c", "printf %s \"$TIER\""]).stdout).to eq("prod")
+
+      # Adding a secret to a RUNNING sandbox requires a restart → the default
+      # :no_restart policy refuses the whole apply (this is the documented
+      # all-or-nothing contract; nothing is partially applied).
+      new_secret = {"NEW_KEY" => {value: "s3cret", allowed_hosts: ["api.example.com"]}}
+      expect { sb.modify(secrets: new_secret) }.to raise_error(Microsandbox::Error)
 
       # ...but the same change is accepted for the next start when asked for.
-      deferred = sb.modify(env: {"TIER" => "prod"}, policy: :next_start)
+      deferred = sb.modify(secrets: new_secret, policy: :next_start)
       expect(deferred.applied?).to be(true)
-      env_change = deferred.changes.find { |c| c[:field] == "env" }
-      expect(env_change).not_to be_nil
+      secret_change = deferred.changes.find { |c| c[:field] == "secret" }
+      expect(secret_change).not_to be_nil
     end
   end
 end

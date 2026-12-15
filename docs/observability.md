@@ -75,15 +75,17 @@ Microsandbox::Sandbox.create("live", image: "public.ecr.aws/docker/library/alpin
   # while stopped; growth-only:
   sb.modify(root_disk_size: 8192, policy: :next_start)
 
-  # env/labels/workdir changes on a *running* sandbox require a restart, so the
-  # default :no_restart policy rejects the whole apply (it raises rather than
-  # partially applying). Persist them for the next start — or restart now —
-  # by saying so explicitly:
+  # env/labels/workdir changes apply live to a running sandbox. From runtime
+  # v0.8.5, execs started afterwards see the new env and workdir; processes
+  # already running keep theirs.
   sb.modify(env: { "TIER" => "prod" }, remove_env: ["DEBUG"],
-    labels: { "role" => "worker" }, policy: :next_start)  # or policy: :restart
+    labels: { "role" => "worker" })
 
   # Rotating/removing an *existing* secret (or updating its allowed hosts) is
-  # live; *adding* a new secret is restart-required, like env. Specs are keyed
+  # live; *adding* a new secret is restart-required, so the default
+  # :no_restart policy rejects the whole apply (it raises rather than
+  # partially applying). Persist it for the next start — or restart now — by
+  # saying so explicitly (policy: :next_start / :restart). Specs are keyed
   # by name; env:/store:/value: are mutually exclusive:
   sb.modify(
     secrets: { "API_KEY" => { env: "HOST_API_KEY", allowed_hosts: ["api.example.com"] } },

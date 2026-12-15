@@ -114,7 +114,7 @@ info = Microsandbox.runtime_info   # => #<Microsandbox::RuntimeInfo origin=home 
 info.origin                        # => :home (:environment, :sdk_package, :configuration, :installed)
 info.msb_path                      # => "/Users/you/.microsandbox/bin/msb"
 info.libkrunfw_path                # => "/Users/you/.microsandbox/lib/libkrunfw.5.dylib"
-info.version                       # => "0.8.4" (nil for an unversioned executable)
+info.version                       # => "0.8.5" (nil for an unversioned executable)
 info.matches_sdk?                  # => true
 
 Microsandbox.installed?            # => true/false (any complete pair, any version)
@@ -346,6 +346,7 @@ security advisories.
 | `MSB_BACKEND` | `local` or `cloud`; cloud additionally reads `MSB_API_URL` / `MSB_API_KEY` |
 | `MSB_PROFILE` | Select a named profile from the config file |
 | `MSB_CONFIG_PATH` | Override the `~/.microsandbox/config.json` location |
+| `MSB_SECRET_STORE` | Where local sandboxes keep literal secret values: `keyring` (default, the OS credential store) or `file` (owner-only files under `$MSB_HOME/secrets`). Hosts without a credential store, such as Linux containers without a D-Bus Secret Service, need `file`. See [Secrets](configuration.md#where-literal-secret-values-are-stored) |
 | `MICROSANDBOX_NO_AUTO_INSTALL` | Never install or replace the runtime: no first-use download, no upgrade of a stale home runtime |
 | `MICROSANDBOX_INTEGRATION` | Set to `1` to run the integration specs (development only) |
 | `MICROSANDBOX_TEST_IMAGE` | Override the integration-spec image (development only) |
