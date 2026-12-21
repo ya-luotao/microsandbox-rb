@@ -8,6 +8,41 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 
 ## [Unreleased]
 
+Strict connections that never start a stopped sandbox. Existing calls keep
+their behaviour: `connect_or_start`, `connect_or_create` and unpinned
+`Sandbox` objects still start a stopped sandbox on their next guest operation.
+
+- **`SandboxHandle#connect(timeout: nil)`** connects to the sandbox only while
+  it is running and never starts it. A stopped, crashed or draining sandbox
+  raises `SandboxNotRunningError`; a same-name replacement raises
+  `SandboxReplacedError`. `timeout:` bounds the agent handshake (10 seconds
+  by default). The returned `Sandbox` is pinned to the run it connected to.
+- **`Sandbox#pin_run`** pins an object to the run it holds and returns it, so
+  the process that boots a sandbox can write `Sandbox.create(...).pin_run`.
+  On a pinned object, guest operations (`exec`, `shell`, `fs`, `ping`,
+  `touch`, `attach`, `ssh`) never start the sandbox and never follow a later
+  run: after the run is stopped, crashed, draining or restarted by anyone,
+  they raise `SandboxNotRunningError`. Before, the first such operation
+  after another process stopped the sandbox booted it again under the
+  caller (same `id`). Streams and exec handles opened from a pinned object
+  raise `SandboxNotRunningError` too when the run ends under them: the next
+  `read_stream` chunk (never a quiet, truncated end), a `write_stream` write
+  or close, `ExecHandle#wait`/`#collect`/`#signal`/`#kill`, stdin writes,
+  and an exec stream that ends without an exit event. `pin_run` raises
+  `SandboxNotRunningError` on an object that holds no run.
+- **`Sandbox#run_pinned?`** and **`Sandbox#holds_running_run?`**: whether the
+  object is pinned, and whether its run is still the sandbox's running run
+  (read-only; starts and connects nothing).
+- **`Sandbox#close`** releases the object's agent connection at once instead
+  of at garbage collection, and pins it. Each sandbox's agent relay accepts
+  at most 128 client connections, and a graceful stop needs a free one: with
+  all of them held, `stop` from any process fails ("handshake: early eof").
+  `close` raises `SandboxStillRunningError` on an object that owns the
+  sandbox's lifecycle; `detach` or stop it first.
+- Runtime: the core gains `Sandbox::pin_run`, `is_run_pinned`,
+  `holds_running_run` and `close`, carried as a patch on upstream `v0.8.7`
+  and proposed upstream.
+
 ## [0.21.0]
 
 Adopts upstream runtime `v0.8.7` (from `v0.8.5`; `v0.8.6` is included). No

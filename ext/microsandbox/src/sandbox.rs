@@ -43,6 +43,7 @@ use crate::conv;
 use crate::error;
 use crate::exec::ExecHandle;
 use crate::host_path::{self, HostPaths};
+use crate::run_pin::RunPin;
 use crate::runtime::{block_on, ruby, ForkGuarded};
 use crate::stream::{LogStream, MetricsStream};
 
@@ -127,6 +128,17 @@ where
             duration.as_secs_f64()
         ))),
     }
+}
+
+/// Run one guest operation of `sandbox` with the GVL released. On a pinned
+/// sandbox, a failure after its run ended mid-call is reported as
+/// `SandboxNotRunningError` (see `run_pin.rs`); otherwise errors map as usual.
+fn guest<T, F>(sandbox: &microsandbox::Sandbox, operation: F) -> Result<T, Error>
+where
+    F: std::future::Future<Output = microsandbox::MicrosandboxResult<T>>,
+{
+    let pin = RunPin::of(sandbox);
+    block_on(async move { pin.check(operation.await).await })?.map_err(error::to_ruby)
 }
 
 fn secs_to_duration(secs: f64) -> Result<Duration, Error> {
@@ -751,8 +763,7 @@ impl Sandbox {
     fn exec(&self, cmd: String, args: Vec<String>, opts: RHash) -> Result<RHash, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(args, opts)?;
-        let output =
-            block_on(inner.exec_with(cmd, move |b| parsed.apply(b)))?.map_err(error::to_ruby)?;
+        let output = guest(inner, inner.exec_with(cmd, move |b| parsed.apply(b)))?;
         exec_output_to_hash(output)
     }
 
@@ -760,8 +771,7 @@ impl Sandbox {
     fn shell(&self, script: String, opts: RHash) -> Result<RHash, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
-        let output = block_on(inner.shell_with(script, move |b| parsed.apply(b)))?
-            .map_err(error::to_ruby)?;
+        let output = guest(inner, inner.shell_with(script, move |b| parsed.apply(b)))?;
         exec_output_to_hash(output)
     }
 
@@ -774,9 +784,8 @@ impl Sandbox {
     ) -> Result<ExecHandle, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(args, opts)?;
-        let handle = block_on(inner.exec_stream_with(cmd, move |b| parsed.apply(b)))?
-            .map_err(error::to_ruby)?;
-        Ok(ExecHandle::from_core(handle))
+        let handle = guest(inner, inner.exec_stream_with(cmd, move |b| parsed.apply(b)))?;
+        Ok(ExecHandle::from_core(handle, RunPin::of(inner)))
     }
 
     /// Run the image's resolved OCI ENTRYPOINT and CMD (the default workload,
@@ -787,8 +796,7 @@ impl Sandbox {
     fn exec_default(&self, opts: RHash) -> Result<RHash, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
-        let output =
-            block_on(inner.exec_default_with(move |b| parsed.apply(b)))?.map_err(error::to_ruby)?;
+        let output = guest(inner, inner.exec_default_with(move |b| parsed.apply(b)))?;
         exec_output_to_hash(output)
     }
 
@@ -796,18 +804,22 @@ impl Sandbox {
     fn exec_default_stream(&self, opts: RHash) -> Result<ExecHandle, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
-        let handle = block_on(inner.exec_default_stream_with(move |b| parsed.apply(b)))?
-            .map_err(error::to_ruby)?;
-        Ok(ExecHandle::from_core(handle))
+        let handle = guest(
+            inner,
+            inner.exec_default_stream_with(move |b| parsed.apply(b)),
+        )?;
+        Ok(ExecHandle::from_core(handle, RunPin::of(inner)))
     }
 
     /// Streaming shell execution.
     fn shell_stream(&self, script: String, opts: RHash) -> Result<ExecHandle, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
-        let handle = block_on(inner.shell_stream_with(script, move |b| parsed.apply(b)))?
-            .map_err(error::to_ruby)?;
-        Ok(ExecHandle::from_core(handle))
+        let handle = guest(
+            inner,
+            inner.shell_stream_with(script, move |b| parsed.apply(b)),
+        )?;
+        Ok(ExecHandle::from_core(handle, RunPin::of(inner)))
     }
 
     /// Graceful stop, waiting without a deadline (runtime v0.7 never escalates
@@ -958,6 +970,30 @@ impl Sandbox {
         block_on(inner.detach())?.map_err(error::to_ruby)
     }
 
+    /// Pin this sandbox and its clones to the run they hold: guest operations
+    /// never start it or attach to a later run, and fail with
+    /// `SandboxNotRunningError` once that run is no longer running.
+    fn pin_run(&self) -> Result<(), Error> {
+        self.inner.get()?.pin_run().map_err(error::to_ruby)
+    }
+
+    fn run_pinned(&self) -> Result<bool, Error> {
+        Ok(self.inner.get()?.is_run_pinned())
+    }
+
+    /// Whether the run this sandbox holds is still the running one (read-only).
+    fn holds_running_run(&self) -> Result<bool, Error> {
+        let inner = self.inner.get()?;
+        block_on(inner.holds_running_run())?.map_err(error::to_ruby)
+    }
+
+    /// Release this sandbox's agent connection (pins it first; refused while it
+    /// owns the run's lifecycle).
+    fn close(&self) -> Result<(), Error> {
+        let inner = self.inner.get()?;
+        block_on(inner.close())?.map_err(error::to_ruby)
+    }
+
     /// Latest metrics snapshot as a Hash.
     fn metrics(&self) -> Result<RHash, Error> {
         let inner = self.inner.get()?;
@@ -1042,14 +1078,14 @@ impl Sandbox {
     fn fs_read(&self, path: String) -> Result<RString, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let bytes = block_on(fs.read(&path))?.map_err(error::to_ruby)?;
+        let bytes = guest(inner, fs.read(&path))?;
         Ok(ruby().str_from_slice(bytes.as_ref()))
     }
 
     fn fs_read_text(&self, path: String) -> Result<String, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.read_to_string(&path))?.map_err(error::to_ruby)
+        guest(inner, fs.read_to_string(&path))
     }
 
     fn fs_write(&self, path: String, data: RString) -> Result<(), Error> {
@@ -1058,85 +1094,91 @@ impl Sandbox {
         // could be moved/freed by GC.compact once block_on releases it.
         let bytes = unsafe { data.as_slice() }.to_vec();
         let fs = inner.fs();
-        block_on(fs.write(&path, &bytes))?.map_err(error::to_ruby)
+        guest(inner, fs.write(&path, &bytes))
     }
 
     fn fs_list(&self, path: String) -> Result<RArray, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let entries = block_on(fs.list(&path))?.map_err(error::to_ruby)?;
+        let entries = guest(inner, fs.list(&path))?;
         rhash_array(entries.iter().map(fs_entry_to_hash))
     }
 
     fn fs_mkdir(&self, path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.mkdir(&path))?.map_err(error::to_ruby)
+        guest(inner, fs.mkdir(&path))
     }
 
     fn fs_remove(&self, path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.remove(&path))?.map_err(error::to_ruby)
+        guest(inner, fs.remove(&path))
     }
 
     fn fs_remove_dir(&self, path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.remove_dir(&path))?.map_err(error::to_ruby)
+        guest(inner, fs.remove_dir(&path))
     }
 
     fn fs_copy(&self, src: String, dst: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.copy(&src, &dst))?.map_err(error::to_ruby)
+        guest(inner, fs.copy(&src, &dst))
     }
 
     fn fs_rename(&self, src: String, dst: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.rename(&src, &dst))?.map_err(error::to_ruby)
+        guest(inner, fs.rename(&src, &dst))
     }
 
     fn fs_exists(&self, path: String) -> Result<bool, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.exists(&path))?.map_err(error::to_ruby)
+        guest(inner, fs.exists(&path))
     }
 
     fn fs_stat(&self, path: String) -> Result<RHash, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let meta = block_on(fs.stat(&path))?.map_err(error::to_ruby)?;
+        let meta = guest(inner, fs.stat(&path))?;
         Ok(fs_metadata_to_hash(&meta))
     }
 
     fn fs_copy_from_host(&self, host_path: String, guest_path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.copy_from_host(&host_path, &guest_path))?.map_err(error::to_ruby)
+        guest(inner, fs.copy_from_host(&host_path, &guest_path))
     }
 
     fn fs_copy_to_host(&self, guest_path: String, host_path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        block_on(fs.copy_to_host(&guest_path, &host_path))?.map_err(error::to_ruby)
+        guest(inner, fs.copy_to_host(&guest_path, &host_path))
     }
 
     /// Open a streaming reader over a guest file (for files too large to buffer).
     fn fs_read_stream(&self, path: String) -> Result<crate::fs_stream::FsReadStreamHandle, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let stream = block_on(fs.read_stream(&path))?.map_err(error::to_ruby)?;
-        Ok(crate::fs_stream::FsReadStreamHandle::new(stream))
+        let stream = guest(inner, fs.read_stream(&path))?;
+        Ok(crate::fs_stream::FsReadStreamHandle::new(
+            stream,
+            RunPin::of(inner),
+        ))
     }
 
     /// Open a streaming writer to a guest file.
     fn fs_write_stream(&self, path: String) -> Result<crate::fs_stream::FsWriteSinkHandle, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let sink = block_on(fs.write_stream(&path))?.map_err(error::to_ruby)?;
-        Ok(crate::fs_stream::FsWriteSinkHandle::new(sink))
+        let sink = guest(inner, fs.write_stream(&path))?;
+        Ok(crate::fs_stream::FsWriteSinkHandle::new(
+            sink,
+            RunPin::of(inner),
+        ))
     }
 
     //----------------------------------------------------------------------
@@ -1213,13 +1255,13 @@ impl Sandbox {
     fn attach(&self, cmd: String, args: Vec<String>, opts: RHash) -> Result<i32, Error> {
         let inner = self.inner.get()?;
         let parsed = AttachOpts::parse(args, opts)?;
-        block_on(inner.attach_with(cmd, move |b| parsed.apply(b)))?.map_err(error::to_ruby)
+        guest(inner, inner.attach_with(cmd, move |b| parsed.apply(b)))
     }
 
     /// Attach an interactive terminal running the sandbox's default shell.
     fn attach_shell(&self) -> Result<i32, Error> {
         let inner = self.inner.get()?;
-        block_on(inner.attach_shell())?.map_err(error::to_ruby)
+        guest(inner, inner.attach_shell())
     }
 
     /// Attach an interactive terminal to the image's resolved OCI ENTRYPOINT
@@ -1228,7 +1270,7 @@ impl Sandbox {
     fn attach_default(&self, opts: RHash) -> Result<i32, Error> {
         let inner = self.inner.get()?;
         let parsed = AttachOpts::parse(Vec::new(), opts)?;
-        block_on(inner.attach_default_with(move |b| parsed.apply(b)))?.map_err(error::to_ruby)
+        guest(inner, inner.attach_default_with(move |b| parsed.apply(b)))
     }
 }
 
@@ -3090,6 +3132,37 @@ impl SbHandle {
         Ok(Sandbox::from_inner(inner))
     }
 
+    /// Connect to this exact sandbox only while it is running; never starts it.
+    /// The returned sandbox is pinned to the run it connected to. `opts` carries
+    /// an optional `timeout` (seconds) for the local agent handshake.
+    ///
+    /// The core also connects to a draining sandbox; a pinned connection to a
+    /// run that is no longer `running` could only fail, so that is reported as
+    /// not running here, after pinning (the connection closes when the
+    /// unreturned sandbox drops).
+    fn connect(&self, opts: RHash) -> Result<Sandbox, Error> {
+        let inner = self.inner.get()?;
+        let timeout = conv::opt_f64(opts, "timeout")?
+            .map(secs_to_duration)
+            .transpose()?;
+        let sandbox = block_on(async {
+            let sandbox = match timeout {
+                Some(timeout) => inner.connect_with_timeout(timeout).await,
+                None => inner.connect().await,
+            }?;
+            sandbox.pin_run()?;
+            if !sandbox.holds_running_run().await? {
+                return Err(microsandbox::MicrosandboxError::SandboxNotRunning(format!(
+                    "'{}' is no longer running",
+                    sandbox.name()
+                )));
+            }
+            Ok(sandbox)
+        })?
+        .map_err(error::to_ruby)?;
+        Ok(Sandbox::from_inner(sandbox))
+    }
+
     /// Block until this exact sandbox reaches `status` (no built-in timeout),
     /// returning a fresh handle. A same-name replacement raises
     /// `SandboxReplacedError` instead of silently redirecting the wait.
@@ -3299,6 +3372,10 @@ pub fn define(ruby: &Ruby, native: &RModule) -> Result<(), Error> {
     )?;
     class.define_method("owns_lifecycle", method!(Sandbox::owns_lifecycle, 0))?;
     class.define_method("detach", method!(Sandbox::detach, 0))?;
+    class.define_method("pin_run", method!(Sandbox::pin_run, 0))?;
+    class.define_method("run_pinned", method!(Sandbox::run_pinned, 0))?;
+    class.define_method("holds_running_run", method!(Sandbox::holds_running_run, 0))?;
+    class.define_method("close", method!(Sandbox::close, 0))?;
     class.define_method("metrics", method!(Sandbox::metrics, 0))?;
     class.define_method("ping", method!(Sandbox::ping, 0))?;
     class.define_method("touch", method!(Sandbox::touch, 0))?;
@@ -3346,6 +3423,7 @@ pub fn define(ruby: &Ruby, native: &RModule) -> Result<(), Error> {
     handle.define_method("kill", method!(SbHandle::kill, 0))?;
     handle.define_method("kill_with_timeout", method!(SbHandle::kill_with_timeout, 1))?;
     handle.define_method("connect_or_start", method!(SbHandle::connect_or_start, 1))?;
+    handle.define_method("connect", method!(SbHandle::connect, 1))?;
     handle.define_method("wait_for_status", method!(SbHandle::wait_for_status, 1))?;
     handle.define_method("restart", method!(SbHandle::restart, 1))?;
     handle.define_method("destroy", method!(SbHandle::destroy, 1))?;

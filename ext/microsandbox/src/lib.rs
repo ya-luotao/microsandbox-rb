@@ -16,6 +16,7 @@ mod exec;
 mod fs_stream;
 mod host_path;
 mod image;
+mod run_pin;
 mod runtime;
 mod sandbox;
 mod snapshot;

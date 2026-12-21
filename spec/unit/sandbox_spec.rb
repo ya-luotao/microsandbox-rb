@@ -1188,6 +1188,33 @@ RSpec.describe Microsandbox::Sandbox do
     end
   end
 
+  describe "run pinning (0.22.0)" do
+    subject(:sb) { Microsandbox::Sandbox.create("box", image: "x") }
+
+    it "pin_run pins the native sandbox and returns the same object, for create(...).pin_run" do
+      allow(native).to receive(:pin_run)
+      expect(sb.pin_run).to be(sb)
+      expect(native).to have_received(:pin_run)
+    end
+
+    it "lets pin_run's SandboxNotRunningError through (no run held)" do
+      allow(native).to receive(:pin_run).and_raise(Microsandbox::SandboxNotRunningError, "'box' has no run to pin")
+      expect { sb.pin_run }.to raise_error(Microsandbox::SandboxNotRunningError, /no run to pin/)
+    end
+
+    it "exposes run_pinned? and holds_running_run? as boolean predicates" do
+      allow(native).to receive_messages(run_pinned: true, holds_running_run: false)
+      expect(sb.run_pinned?).to be(true)
+      expect(sb.holds_running_run?).to be(false)
+    end
+
+    it "forwards close, returning nil" do
+      allow(native).to receive(:close)
+      expect(sb.close).to be_nil
+      expect(native).to have_received(:close)
+    end
+  end
+
   describe "SandboxHandle fine-grained lifecycle (from Sandbox.get/list)" do
     let(:native_handle) { instance_double(Microsandbox::Native::SandboxHandle) }
     subject(:handle) { Microsandbox::SandboxHandle.new(native_handle) }
@@ -1526,6 +1553,29 @@ RSpec.describe Microsandbox::Sandbox do
     it "does not provision the runtime for #destroy (it boots nothing)" do
       allow(native_handle).to receive(:destroy)
       handle.destroy
+      expect(Microsandbox).not_to have_received(:ensure_runtime!)
+    end
+
+    it "maps #connect's timeout and returns a live Sandbox" do
+      allow(native_handle).to receive(:connect).and_return(native)
+      expect(handle.connect).to be_a(Microsandbox::Sandbox)
+      handle.connect(timeout: 3)
+      expect(native_handle).to have_received(:connect).with({})
+      expect(native_handle).to have_received(:connect).with({"timeout" => 3.0})
+    end
+
+    it "validates #connect's timeout before reaching the native layer" do
+      allow(native_handle).to receive(:connect)
+      expect { handle.connect(timeout: -1) }
+        .to raise_error(ArgumentError, /timeout must be a finite, non-negative/)
+      expect(native_handle).not_to have_received(:connect)
+    end
+
+    # #connect never boots a VM, so unlike #connect_or_start it must not
+    # provision (or download) the runtime first.
+    it "does not provision the runtime for #connect (it starts nothing)" do
+      allow(native_handle).to receive(:connect).and_return(native)
+      handle.connect
       expect(Microsandbox).not_to have_received(:ensure_runtime!)
     end
 

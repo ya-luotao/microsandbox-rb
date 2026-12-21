@@ -15,7 +15,10 @@ counterpart, and [DESIGN.md](../DESIGN.md) explains how the layers fit.
   `snapshot`), the cursor-paginated `list`/`list_with` with label filters, and
   the convergent lifecycle (`connect_or_create`, `#id`, `wait_for_status`,
   `restart`, `destroy`, `SandboxHandle#connect_or_start`,
-  `SandboxReplacedError`). `Sandbox#local_runtime_version` reads the
+  `SandboxReplacedError`), and the strict connection that never starts a
+  stopped sandbox (`SandboxHandle#connect`, `Sandbox#pin_run`/`run_pinned?`/
+  `holds_running_run?`/`close`; see
+  [lifecycle.md](lifecycle.md#connecting-without-starting)). `Sandbox#local_runtime_version` reads the
   executable embedded version from the retained local context. It returns nil
   for remote contexts or an unversioned executable.
 - **Backend routing** — `set_default_backend`/`with_backend`/

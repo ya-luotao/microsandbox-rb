@@ -132,6 +132,24 @@ module Microsandbox
       Sandbox.new(@native.connect_or_start(opts))
     end
 
+    # Connect to *this exact* sandbox only while it is running; never starts
+    # it (contrast {#connect_or_start}). The returned sandbox is pinned to the
+    # run it connected to (see {Sandbox#pin_run}): once that run stops,
+    # crashes, drains or is followed by a restart, every guest operation on it
+    # and on the streams and exec handles opened from it raises
+    # {SandboxNotRunningError} instead of booting the VM again. It never owns
+    # the run's lifecycle; release its agent connection with {Sandbox#close}.
+    # @param timeout [Numeric, nil] local agent handshake timeout in seconds
+    #   (the core's default is 10)
+    # @raise [SandboxNotRunningError] if the sandbox is not running (including
+    #   one that is draining)
+    # @raise [SandboxReplacedError] if the name now refers to a different sandbox
+    # @return [Sandbox] the pinned, live sandbox
+    def connect(timeout: nil)
+      opts = timeout.nil? ? {} : {"timeout" => Sandbox.send(:coerce_duration, timeout, "timeout")}
+      Sandbox.new(@native.connect(opts))
+    end
+
     # Block until *this exact* sandbox reaches +status+ (runtime v0.6.16).
     #
     # The wait is uninterruptible from Ruby: the native call blocks with the GVL
@@ -2363,6 +2381,59 @@ module Microsandbox
     # @return [nil]
     def detach
       @native.detach
+      nil
+    end
+
+    # Pin this sandbox to the run it holds, so a sandbox stopped elsewhere
+    # stays stopped. Unpinned, the first guest operation after another process
+    # stops the sandbox boots it again (same {#id}, a new VM owned by this
+    # process). Pinned, guest operations ({#exec}, {#shell}, {#fs}, {#ping},
+    # {#touch}, {#attach}, {#ssh}) never start the sandbox and never follow a
+    # later run: once the pinned run is no longer running (stopped, crashed,
+    # draining, or restarted by anyone), they raise {SandboxNotRunningError}.
+    # So do the streams and exec handles opened from this object when the run
+    # ends under them (the next chunk, write, +wait+ or +collect+).
+    #
+    # Explicit lifecycle calls on this object ({#stop}, {#kill}, {#restart},
+    # ...) keep their meaning. The pin cannot be undone; use {Sandbox.get} for
+    # a fresh handle. For a sandbox this process creates, pin the returned
+    # object: <tt>Sandbox.create(...).pin_run</tt>.
+    # @raise [SandboxNotRunningError] if this object holds no run
+    # @return [self]
+    def pin_run
+      @native.pin_run
+      self
+    end
+
+    # @return [Boolean] whether {#pin_run} (or {SandboxHandle#connect}) pinned
+    #   this object to its run
+    def run_pinned?
+      @native.run_pinned
+    end
+
+    # Whether the run this object holds is still the sandbox's running run.
+    # Read-only: never starts the sandbox or connects to another run.
+    # @raise [SandboxReplacedError] if the name now refers to a different sandbox
+    # @raise [SandboxNotFoundError] if the sandbox was removed
+    # @return [Boolean] false when this object holds no run (closed, or never
+    #   started), or its run is draining, has ended, or was followed by a
+    #   later run
+    def holds_running_run?
+      @native.holds_running_run
+    end
+
+    # Release this object's agent connection without waiting for garbage
+    # collection. Each sandbox's relay accepts at most 128 client connections,
+    # and every connected object holds one until it is closed or collected.
+    # Pins the object first, so later guest operations raise
+    # {SandboxNotRunningError} instead of reconnecting. The connection closes
+    # once no stream or exec handle opened from this object is still open.
+    # Closing twice is a no-op.
+    # @raise [SandboxStillRunningError] if this object owns the run's lifecycle
+    #   (see {#owns_lifecycle?}): {#detach} or stop it first
+    # @return [nil]
+    def close
+      @native.close
       nil
     end
 

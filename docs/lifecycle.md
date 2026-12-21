@@ -175,6 +175,56 @@ ran cannot be taken down by the teardown either. `Sandbox#owns_lifecycle?`
 reports which case you are in; `Sandbox#detach` hands the VM off so it
 outlives the block.
 
+## Connecting without starting
+
+A live `Sandbox` keeps the sandbox running for you: if another process stops
+it, the next `exec`, `shell` or `fs` call on that object boots it again (same
+`id`, a new VM owned by your process). `connect_or_start` and
+`connect_or_create` start a stopped sandbox on purpose. When the sandbox's
+owner decides when it runs and you only use it while it does, connect
+strictly instead (0.22.0):
+
+```ruby
+h = Microsandbox::Sandbox.get("box")
+sb = h.connect             # SandboxNotRunningError if it is not running;
+                           # never starts it. timeout: bounds the handshake.
+sb.shell("make test")
+# Another process stops "box":
+sb.shell("make test")      # SandboxNotRunningError; "box" stays stopped
+sb.close                   # free the relay connection now, not at GC
+```
+
+`SandboxHandle#connect` returns a sandbox pinned to the run it connected to.
+From then on, guest operations (`exec`, `shell`, `fs`, `ping`, `touch`,
+`attach`, `ssh`) never start the sandbox and never follow a later run. Once
+that run is stopped, crashed, draining or restarted by anyone, they raise
+`Microsandbox::SandboxNotRunningError`. The streams and exec handles opened
+from it do the same when the run ends under them: the next `read_stream`
+chunk, a `write_stream` write or close, an `ExecHandle#wait`/`#collect`, or an
+exec stream that ends without an exit event. To use the sandbox again, look it
+up and connect again. A same-name replacement raises
+`Microsandbox::SandboxReplacedError`, as everywhere else.
+
+The process that creates a sandbox can pin its own object the same way,
+without a second connection:
+
+```ruby
+sb = Microsandbox::Sandbox.create("box", image: "public.ecr.aws/docker/library/alpine:latest").pin_run
+```
+
+`Sandbox#pin_run` cannot be undone. Explicit lifecycle calls on the object
+(`stop`, `kill`, `restart`, ...) keep their meaning. `Sandbox#run_pinned?`
+reports the pin, and `Sandbox#holds_running_run?` checks, without starting or
+connecting anything, whether the object's run is still the running one.
+
+Each sandbox's agent relay accepts at most 128 client connections, and every
+connected `Sandbox` holds one until it is garbage-collected. `Sandbox#close`
+releases it at once (after the streams and exec handles opened from it are
+done) and pins the object, so later guest operations raise
+`SandboxNotRunningError` rather than reconnecting. `close` refuses an object
+that owns the sandbox's lifecycle (`owns_lifecycle?`), since dropping that
+owner stops the sandbox: `detach` or stop it first.
+
 ## Restoring from a snapshot
 
 `Sandbox.restore(snapshot, name:)` boots a new sandbox from a snapshot (it

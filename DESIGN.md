@@ -365,6 +365,20 @@ to a Ruby exception class under `Microsandbox` (e.g. `InvalidConfig` →
 each carrying a stable `#code`. This mirrors `sdk/python/microsandbox/errors.py`
 and the Rust→class mapping in `sdk/python/src/error.rs`.
 
+One mapping depends on state, not just the variant. On a sandbox pinned to
+its run (`Sandbox#pin_run`, `SandboxHandle#connect`), the core refuses every
+operation that *starts* after the run ended with `SandboxNotRunning`. An
+operation already in flight when another process stops the sandbox fails
+with whatever the dropped transport reports instead ("agent client error:
+client closed", "exec session ended without exit event", a filesystem stream
+closed early). `run_pin.rs` captures the pinned sandbox when the operation,
+stream or exec handle starts. If the operation fails, or an exec stream ends
+without its exit event, it asks the core whether the pinned run is still the
+running one (`holds_running_run`, a catalog read). If not, it reports
+`SandboxNotRunning`, keeping the original message. Unpinned sandboxes skip
+all of this. Streams and exec handles drop the captured sandbox when they
+reach their end, so a leftover handle cannot keep an owned run alive.
+
 ## Runtime binary (`msb` + `libkrunfw`)
 
 The gem is **SDK-only**: nothing is provisioned while it is built or installed.
