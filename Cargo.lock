@@ -3407,7 +3407,7 @@ dependencies = [
 [[package]]
 name = "microsandbox"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "age",
  "anyhow",
@@ -3475,7 +3475,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-agent-client"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3495,7 +3495,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-control-client"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "microsandbox-protocol",
  "microsandbox-protocol-client",
@@ -3511,7 +3511,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-db"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "async-trait",
  "libc",
@@ -3529,7 +3529,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-filesystem"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "bincode",
  "cap-primitives",
@@ -3554,7 +3554,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-image"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "astral-tokio-tar",
  "async-compression",
@@ -3586,7 +3586,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-metrics"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "chrono",
  "libc",
@@ -3597,7 +3597,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-migration"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "microsandbox-db",
  "sea-orm-migration",
@@ -3607,7 +3607,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-network"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "hex",
  "hickory-proto",
@@ -3628,7 +3628,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-protocol"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "bytes",
  "chrono",
@@ -3646,7 +3646,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-protocol-client"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "microsandbox-protocol",
  "serde",
@@ -3658,7 +3658,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-runtime"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "age",
  "base64 0.23.1",
@@ -3694,7 +3694,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-types"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "chrono",
  "hex",
@@ -3712,7 +3712,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-types-macros"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3722,7 +3722,7 @@ dependencies = [
 [[package]]
 name = "microsandbox-utils"
 version = "0.8.7"
-source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.1#cbed7a68749421f116ebfb3c8cd3570ef6dab7f0"
+source = "git+https://github.com/ya-luotao/microsandbox?tag=v0.8.7-rb.2#4d13b0c912a174f80b9acf1a6aebdd555aed5441"
 dependencies = [
  "dirs",
  "libc",
@@ -3733,7 +3733,7 @@ dependencies = [
 
 [[package]]
 name = "microsandbox_rb"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "chrono",
  "futures",

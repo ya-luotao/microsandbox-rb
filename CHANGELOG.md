@@ -8,9 +8,14 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 
 ## [Unreleased]
 
-Strict connections that never start a stopped sandbox. Existing calls keep
-their behaviour: `connect_or_start`, `connect_or_create` and unpinned
-`Sandbox` objects still start a stopped sandbox on their next guest operation.
+## [0.22.0]
+
+Strict connections that never start a stopped sandbox (runtime `v0.8.7`, core
+`v0.8.7-rb.2`: `rb.1` plus the run pin below; `msb`, `libkrunfw` and the
+guest agent are unchanged, so both gems must be `0.22.0` and `msb` stays
+`0.8.7`). Existing calls keep their behaviour: `connect_or_start`,
+`connect_or_create` and unpinned `Sandbox` objects still start a stopped
+sandbox on their next guest operation.
 
 - **`SandboxHandle#connect(timeout: nil)`** connects to the sandbox only while
   it is running and never starts it. A stopped, crashed or draining sandbox
@@ -49,9 +54,10 @@ their behaviour: `connect_or_start`, `connect_or_create` and unpinned
   sandbox's lifecycle while its run has not ended; stop or `detach` it first.
 - Local sandboxes only: on a remote (cloud) sandbox `connect`, `pin_run`,
   `holds_running_run?` and `close` raise `UnsupportedError`.
-- Runtime: the core gains `Sandbox::pin_run`, `is_run_pinned`,
-  `holds_running_run`, `watch_run` (`RunWatch`) and `close`, carried as a
-  patch on upstream `v0.8.7` and proposed upstream.
+- **The core comes from the gem's fork at `v0.8.7-rb.2`**: `rb.1` (the
+  forked-child reaper fix) plus one more patch that adds the core's
+  `Sandbox::pin_run`, `is_run_pinned`, `holds_running_run`, `watch_run`
+  (`RunWatch`) and `close`, proposed upstream. See DESIGN.md "Core patches".
 
 ## [0.21.0]
 
@@ -2129,7 +2135,8 @@ microsandbox runtime, aligned with the official Python/Node/Go SDKs.
   core crate has Apple-native deps). Until precompiled gems are published,
   installing from source requires a Rust toolchain (stable >= 1.91).
 
-[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.18.0...v0.19.0

@@ -532,7 +532,7 @@ launch contract still accepts exactly the upstream `msb`. Each patch is meant
 to go upstream. Adopting a new upstream release moves the patches upstream
 has not shipped onto the new tag, or drops the fork when none are left.
 
-Carried at `v0.8.7-rb.1`:
+Carried at `v0.8.7-rb.2` (`rb.1` carried the first patch only):
 
 1. **A forked child starts its own `msb` reaper thread**
    (`sdk/rust/lib/runtime/child_reaper.rs`; see [Fork safety](#fork-safety)).
@@ -550,6 +550,20 @@ Carried at `v0.8.7-rb.1`:
    Pinned by `spec/fake_runtime/fork_launch_spec.rb` (which fails against the
    unpatched core on macOS) and `spec/integration/fork_safety_spec.rb`. Drop
    it once an upstream release fixes this.
+2. **A sandbox can be pinned to its run** (`sdk/rust/lib/sandbox/readiness.rs`,
+   `state.rs`, `context/local/sandbox/mod.rs`, one guard in
+   `sandbox/modify/local.rs`; see [Error mapping](#error-mapping) and
+   docs/lifecycle.md "Connecting without starting"). Upstream starts a
+   stopped sandbox on any guest operation of a receiver that does not own
+   its run, and lets a receiver follow a later run. The patch adds
+   `Sandbox::pin_run`, `close`, `is_run_pinned`, `holds_running_run` and
+   `watch_run` (`RunWatch`, a run observed through an exit observer bound to
+   the runtime process, shared per run and reset in a forked child), local
+   only. It changes nothing for unpinned receivers and nothing on the wire,
+   in the catalog or at launch. Pinned by
+   `spec/integration/strict_connect_spec.rb` and the core's
+   `sandbox::readiness` tests. Drop it once an upstream release ships an
+   equivalent.
 
 ## Packaging & releases
 
