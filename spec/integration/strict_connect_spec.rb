@@ -192,6 +192,46 @@ RSpec.describe "strict connect (pinned runs)", :integration do
     expect(Microsandbox::Sandbox.get(name).status).not_to eq(:running)
   end
 
+  # Each pinned handle watches its run, but the process observer behind that
+  # (a kqueue or pidfd) is shared per run: keeping many finished handles must
+  # not cost a descriptor each.
+  it "keeps one run observer however many finished handles stay referenced" do
+    name = boot
+    sb = Microsandbox::Sandbox.get(name).connect(timeout: 5)
+    sb.shell("echo small > /root/small")
+    open_fds = -> { Dir.children("/dev/fd").size }
+    GC.start
+    before = open_fds.call
+
+    kept = []
+    64.times do
+      reader = sb.fs.read_stream("/root/small")
+      expect(reader.read).to eq("small\n")
+      kept << reader
+    end
+    64.times do
+      writer = sb.fs.write_stream("/root/sink")
+      writer.write("x")
+      writer.close
+      kept << writer
+    end
+    64.times do
+      exec = sb.exec_stream("/bin/echo", ["x"])
+      exec.each { |_event| nil }
+      kept << exec
+    end
+    # A fresh connection to the same run shares it too (it adds its own relay
+    # connection, one descriptor).
+    sb.close
+    again = Microsandbox::Sandbox.get(name).connect(timeout: 5)
+    reader = again.fs.read_stream("/root/small")
+    reader.read
+    kept << reader
+
+    expect(kept.size).to eq(193)
+    expect(open_fds.call - before).to be <= 4
+  end
+
   # A close racing an open must not strip the returned handle of its checks:
   # the run is captured before the open, not looked up again after it.
   it "keeps the checks of a handle whose sandbox object was closed while it opened" do
