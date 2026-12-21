@@ -114,7 +114,7 @@ info = Microsandbox.runtime_info   # => #<Microsandbox::RuntimeInfo origin=home 
 info.origin                        # => :home (:environment, :sdk_package, :configuration, :installed)
 info.msb_path                      # => "/Users/you/.microsandbox/bin/msb"
 info.libkrunfw_path                # => "/Users/you/.microsandbox/lib/libkrunfw.5.dylib"
-info.version                       # => "0.8.5" (nil for an unversioned executable)
+info.version                       # => "0.8.7" (nil for an unversioned executable)
 info.matches_sdk?                  # => true
 
 Microsandbox.installed?            # => true/false (any complete pair, any version)
@@ -265,6 +265,11 @@ Things to know:
 - **Do not fork while another thread is inside an SDK call.** That thread
   does not exist in the child, and a lock it held at that instant stays
   locked there.
+- **Do not fork straight after stopping a sandbox.** A stop leaves a short
+  cleanup running in the background after `stop` returns. A fork at the
+  wrong instant leaves that cleanup's lock held in the child, and the
+  child's first `stop` then hangs. Forking while sandboxes are running is
+  fine.
 - **Memory.** A child leaks, once, the native state it inherited (the
   parent's runtime, backend and whichever inherited handles it collects)
   instead of destroying it — destroying it is what used to crash.
@@ -288,7 +293,8 @@ settings through them. In a forked child on macOS, do not:
 
 It makes no difference whether the parent used the SDK, and
 `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` does not help. Local work is
-unaffected, including `Sandbox.create` with an image that is already cached.
+unaffected, including `Sandbox.create` with an image that is already cached,
+also after the parent started sandboxes of its own.
 On Linux the cloud backend works in a forked child.
 
 Do that work in a process that was not forked: in the parent before it forks
@@ -315,26 +321,21 @@ export MSB_HOME="$HOME/.microsandbox-rb"
 
 ## Known issues at the pinned runtime
 
-Open upstream at runtime `v0.7.14`. See [SECURITY.md](../SECURITY.md) for the
-security advisories.
+Open at runtime `v0.8.7`. See [SECURITY.md](../SECURITY.md) for the security
+advisories.
 
 - **A fresh runtime home cannot create a sandbox from a directory or disk
-  image** ([superradcompany/microsandbox#2041](https://github.com/superradcompany/microsandbox/issues/2041)).
-  Runtime v0.7.14 creates `<home>/sandboxes/<name>` without creating
-  `<home>/sandboxes` first, except on the OCI-image path, so on a home where
-  no install ever ran (the runtime came from `MSB_PATH` or the binaries gem)
-  such a create failed with `No such file or directory`. **Worked around in
-  the SDK:** before every local `create` / `connect_or_create` /
-  `create_with_progress` / `restore` it creates `<home>/sandboxes` (with the
-  mode the OCI path gives it), once a runtime resolves — so a create that is
-  about to fail with `RuntimeNotInstalledError` still writes nothing.
-- **Linux: a detached sandbox leaves a zombie VM process**
-  ([superradcompany/microsandbox#1950](https://github.com/superradcompany/microsandbox/issues/1950)).
-  After a sandbox started with `detached: true` (or `#detach`ed, or restored
-  without a block) stops, its VM child stays `<defunct>` in the SDK process
-  until that process exits. macOS reaps it. A long-running process that
-  creates many detached sandboxes accumulates them; prefer attached
-  sandboxes there.
+  image**
+  ([superradcompany/microsandbox#2041](https://github.com/superradcompany/microsandbox/issues/2041),
+  open since runtime `v0.7.14`). The runtime creates `<home>/sandboxes/<name>`
+  without creating `<home>/sandboxes` first, except on the OCI-image path, so
+  on a home where no install ever ran (the runtime came from `MSB_PATH` or the
+  binaries gem) such a create failed with `No such file or directory`.
+  **Worked around in the SDK:** before every local `create` /
+  `connect_or_create` / `create_with_progress` / `restore` it creates
+  `<home>/sandboxes` (with the mode the OCI path gives it), once a runtime
+  resolves — so a create that is about to fail with `RuntimeNotInstalledError`
+  still writes nothing.
 
 ## Environment variables
 

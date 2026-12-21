@@ -8,6 +8,79 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 
 ## [Unreleased]
 
+## [0.21.0]
+
+Adopts upstream runtime `v0.8.7` (from `v0.8.5`; `v0.8.6` is included). No
+Ruby API change. Two behaviour changes reach Ruby callers: exec and attach
+`env:` pairs are validated, and the SDK no longer replaces the process's
+`SIGCHLD` handler. The extension is built against `v0.8.7-rb.1`, upstream
+`v0.8.7` plus one fork-safety fix; the `msb` runtime is the upstream release.
+
+- Adopt upstream runtime `v0.8.7` and its matching official host binaries
+  for Linux arm64, Linux x86_64 and macOS arm64. Both gems must be `0.21.0`
+  and `msb` must be `0.8.7`. The host-to-guest agent protocol stays at
+  generation 13 and the catalog schema is unchanged: `v0.8.6` and `v0.8.7`
+  add no catalog migrations.
+- **exec and attach `env:` pairs are validated before anything reaches the
+  guest** (upstream #2244). `exec`, `shell`, `exec_default`, their `_stream`
+  variants, `attach` and `attach_default` now raise `InvalidConfigError` for
+  an empty key, a key containing `=` or NUL, or a value containing NUL: the
+  rules `create` already applies to sandbox-level `env:`. Earlier runtimes
+  sent these pairs on to the guest. Empty values and values containing `=`
+  are still accepted. The message names the key, never the value, for
+  example `invalid config: exec env key "A=B" must not contain '='`. Check
+  callers that build `env:` from data.
+- **The host's `SIGCHLD` handler is left alone** (upstream #2372). Up to
+  `v0.8.5`, the first sandbox start in a process replaced the process-wide
+  `SIGCHLD` handler with Tokio's, which chained to the previous one and stayed
+  for the life of the process. The SDK now spawns and collects `msb` with
+  standard-library child handles: pidfd notifications on Linux, a shared
+  `msb-reaper` polling thread on macOS and wherever pidfds are unavailable.
+  Checked on macOS arm64: the `sigaction(SIGCHLD)` that Ruby installed is
+  still in place after `create`, `exec` and `stop`; with `0.20.0` it was
+  replaced. A Ruby `trap("CHLD")` fires in both versions.
+- **The core comes from the gem's fork at `v0.8.7-rb.1`**
+  ([ya-luotao/microsandbox](https://github.com/ya-luotao/microsandbox)):
+  upstream `v0.8.7` plus one patch, so that a forked child can still start
+  sandboxes. Upstream `v0.8.6` and `v0.8.7` collect `msb` through a
+  per-process `msb-reaper` thread that a forked child inherits without the
+  thread. On macOS, once the parent had spawned `msb` (any launch, including
+  one that failed after the runtime probe), the child's first launch died
+  with `SIGTRAP`, which cannot be rescued. The patched core starts a reaper
+  thread of the child's own. Only the SDK crates compiled into the extension
+  change: `msb`, `libkrunfw` and the guest agent are the upstream `v0.8.7`
+  release binaries, and `Microsandbox.runtime_version` is still `"v0.8.7"`.
+  See [DESIGN.md, Core patches](DESIGN.md#core-patches).
+- Documented fork limit, not new in this release: do not fork straight
+  after stopping a sandbox. A stop leaves a short cache cleanup running after
+  `stop` returns; a fork at the instant it holds its lock leaves the lock
+  held in the child, whose first `stop` then hangs. See
+  [Forking](docs/runtime.md#forking-puma-resque-solid-queue).
+- Upstream fixes: a full server-to-guest reply channel no longer stalls the
+  guest-to-server direction of a TCP relay (#2340); a reused `run.pid` from
+  an earlier run no longer blocks starting a cleanly stopped sandbox (#2341);
+  agentd bounds its teardown `sync` (#2344); a dropped catalog open releases
+  its install lease (#2323); the `SIGWINCH` handler an attach installs runs on
+  an alternate signal stack, and sandbox creation uses less stack (#2356,
+  #2368); registry pulls retry
+  transient and token failures (#2250, #2369); live disk compaction gets a
+  15-minute RPC timeout (#2371).
+- An exec with `tty: true` and a `cwd:` the guest cannot enter now fails
+  instead of running in agentd's own directory (#2360).
+- A host-to-guest filesystem write that fails mid-stream (for example
+  `ENOSPC` on a quota-limited mount) reports that error (#2408).
+- A digest-pinned image reference (`image@sha256:…`) resolves from the local
+  cache when the image was cached by tag (#2248).
+- `Image.prune` also removes superseded flat rootfs artifacts (#2420). Their
+  bytes count in `bytes_reclaimed`; the new per-kind counts are not exposed.
+- An exec handle releases its agent connection when the command exits
+  (#2426). This matters for cloud sandboxes; a local sandbox's execs share the
+  handle's single relay connection either way.
+- Dependencies: libkrun 0.1.48 now comes from crates.io (#2422).
+  `x25519-dalek` 3.0.0 removes the `curve25519-dalek` 4.1.3 path, so the
+  RUSTSEC-2026-0620 exception is gone. The `chrono` exception was re-checked
+  and stays.
+
 ## [0.20.0]
 
 Adopts upstream runtime `v0.8.5` (from `v0.8.4`). No Ruby API change, but
@@ -2011,7 +2084,8 @@ microsandbox runtime, aligned with the official Python/Node/Go SDKs.
   core crate has Apple-native deps). Until precompiled gems are published,
   installing from source requires a Rust toolchain (stable >= 1.91).
 
-[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.17.5...v0.18.0

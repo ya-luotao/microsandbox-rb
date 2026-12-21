@@ -32,7 +32,7 @@ module FakeRuntime
     attr_reader :home, :log_path, :rootfs
 
     # Capability sets `fake_msb __launch-protocol` can advertise. :default is
-    # what a real v0.8.5 msb reports on a host without nested virtualization;
+    # what a real v0.8.7 msb reports on a host without nested virtualization;
     # the others each withdraw one capability the SDK checks before launch.
     CAPABILITIES = {
       "configuration_retention" => true, "deferred_command_bindings" => true,
