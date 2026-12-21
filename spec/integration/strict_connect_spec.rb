@@ -163,6 +163,35 @@ RSpec.describe "strict connect (pinned runs)", :integration do
     expect { writer.close }.to raise_error(not_running)
   end
 
+  # A crash records nothing in the catalog: the runtime process is just gone.
+  # The checks must notice that from the process itself, not from the catalog
+  # (which still says running) or the PID (which another process may reuse).
+  it "stops open streams at a runtime crash nothing recorded" do
+    name = boot
+    sb = Microsandbox::Sandbox.get(name).connect(timeout: 5)
+    sb.shell("dd if=/dev/urandom of=/root/three bs=1M count=3 2>/dev/null")
+    reader = sb.fs.read_stream("/root/three")
+    expect(reader.each { |chunk| break chunk }.bytesize).to be > 0
+    streamed = sb.exec_stream("/bin/sh", ["-c", "seq 20000; sleep 60"])
+    expect(streamed.each { |event| break event }).to be_a(Microsandbox::ExecEvent)
+
+    runtime = `pgrep -f "msb machine --name #{name} "`.split.map { |pid| Integer(pid) }
+    expect(runtime.size).to eq(1)
+    Process.kill(:KILL, runtime.first)
+    sleep 0.5
+
+    not_running = Microsandbox::SandboxNotRunningError
+    delivered = 0
+    expect { reader.each { |chunk| delivered += chunk.bytesize } }.to raise_error(not_running)
+    expect(delivered).to eq(0)
+    events = []
+    expect { streamed.each { |event| events << event } }.to raise_error(not_running)
+    expect(events).to be_empty
+    expect(sb.holds_running_run?).to be(false)
+    expect { sb.exec("/bin/true", []) }.to raise_error(not_running)
+    expect(Microsandbox::Sandbox.get(name).status).not_to eq(:running)
+  end
+
   # A close racing an open must not strip the returned handle of its checks:
   # the run is captured before the open, not looked up again after it.
   it "keeps the checks of a handle whose sandbox object was closed while it opened" do

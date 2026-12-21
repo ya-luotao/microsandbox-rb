@@ -204,7 +204,8 @@ and connect again. A same-name replacement raises
 
 Streams and exec handles opened from it stop at the run's end too. Each
 `read_stream` chunk and exec output event is handed over only after the run is
-confirmed running (two catalog reads and a process check). Data that was
+confirmed running (two catalog reads and a poll of the runtime process's exit,
+which a reused PID cannot fool). Data that was
 already queued when the run began draining or stopped is therefore not
 delivered after that: the next chunk or event raises `SandboxNotRunningError`,
 and so does every later call on that handle. A `write_stream` write or close,
@@ -215,8 +216,8 @@ read, the call raises that error rather than going ahead. Results that were
 already complete are returned as they are: an exit status, an exec timeout
 (`ExecTimeoutError`), a guest-reported filesystem error. Each check takes
 tens of microseconds. That shows on chatty streams and not on large reads: on
-macOS, an exec printing 200,000 lines (about 700 output events) took 170 ms
-pinned and 131 ms unpinned, and a 64 MiB `read_stream` took 22 ms either way.
+macOS, an exec printing 200,000 lines (about 700 output events) took 188 ms
+pinned and 151 ms unpinned, and a 64 MiB `read_stream` took 22 ms either way.
 
 The pinned object never adopts another run. A `modify` through it that would
 restart the sandbox raises `Microsandbox::UnsupportedError` before changing
