@@ -62,17 +62,26 @@ RSpec.describe Microsandbox do
 
     # Guards against the constant silently drifting from the pinned git tag — the
     # exact failure mode (a stale "currently vX.Y.Z" note) that motivated adding
-    # the constant. Covers EVERY git dependency on the upstream repository (not
-    # a fixed list of crate names), so a dep added later cannot be missed: a
-    # bump that leaves one behind would compile two runtime versions into the
-    # ext, and the launch contract needs msb == the SDK crate version exactly.
-    it "stays in sync with the upstream tag pinned in ext/microsandbox/Cargo.toml" do
+    # the constant. Covers EVERY git dependency on the core repository (not a
+    # fixed list of crate names), so a dep added later cannot be missed: a bump
+    # that leaves one behind would compile two runtime versions into the ext,
+    # and the launch contract needs msb == the SDK crate version exactly. The
+    # core comes from the upstream release tag, or from the gem's fork at that
+    # release plus patches (`<RUNTIME_VERSION>-rb.<n>`, DESIGN.md "Core
+    # patches"); never a mix of the two.
+    it "stays in sync with the core tag pinned in ext/microsandbox/Cargo.toml" do
       cargo = File.read(File.expand_path("../../ext/microsandbox/Cargo.toml", __dir__), encoding: "UTF-8")
-      upstream = %r{git\s*=\s*"https://github\.com/superradcompany/microsandbox"}
-      deps = cargo.scan(/^([\w-]+)\s*=\s*(\{[^}]*\})/).select { |_, body| body.match?(upstream) }
-      expect(deps.map(&:first)).to include("microsandbox", "microsandbox-network")
-      tags = deps.map { |name, body| [name, body[/\btag\s*=\s*"([^"]+)"/, 1]] }
-      expect(tags.map(&:last)).to all(eq(Microsandbox::RUNTIME_VERSION)), "upstream git deps off RUNTIME_VERSION: #{tags.inspect}"
+      core = %r{git\s*=\s*"https://github\.com/(?:superradcompany|ya-luotao)/microsandbox"}
+      deps = cargo.scan(/^([\w-]+)\s*=\s*(\{[^}]*\})/).select { |_, body| body.match?(core) }
+      expect(deps.map(&:first)).to include("microsandbox", "microsandbox-network", "microsandbox-utils")
+      pins = deps.map { |_, body| [body[/\bgit\s*=\s*"([^"]+)"/, 1], body[/\btag\s*=\s*"([^"]+)"/, 1]] }.uniq
+      expect(pins.size).to eq(1), "core git deps on more than one repository or tag: #{pins.inspect}"
+      repo, tag = pins.first
+      if repo == "https://github.com/superradcompany/microsandbox"
+        expect(tag).to eq(Microsandbox::RUNTIME_VERSION)
+      else
+        expect(tag).to match(/\A#{Regexp.escape(Microsandbox::RUNTIME_VERSION)}-rb\.[1-9]\d*\z/o)
+      end
     end
   end
 end

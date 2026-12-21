@@ -193,9 +193,7 @@ was used — the environment and config file as the child sees them at that
 call. Everything addressed by name works in the child from then on:
 `Sandbox.create`/`get`/`list`/`start`, `Volume`, `Image`, `Snapshot` — except
 that on macOS a forked child must not do anything that builds a network
-client (see [macOS](#macos-no-network-clients-in-a-forked-child) below), and,
-at runtime `v0.8.7`, must not start a sandbox if the parent had started one
-(see [Known issues](#known-issues-at-the-pinned-runtime)).
+client (see [macOS](#macos-no-network-clients-in-a-forked-child) below).
 
 If the parent's choice cannot be made again in the child (say the child's
 environment now selects the cloud backend without credentials), SDK calls
@@ -267,6 +265,11 @@ Things to know:
 - **Do not fork while another thread is inside an SDK call.** That thread
   does not exist in the child, and a lock it held at that instant stays
   locked there.
+- **Do not fork straight after stopping a sandbox.** A stop leaves a short
+  cleanup running in the background after `stop` returns. A fork at the
+  wrong instant leaves that cleanup's lock held in the child, and the
+  child's first `stop` then hangs. Forking while sandboxes are running is
+  fine.
 - **Memory.** A child leaks, once, the native state it inherited (the
   parent's runtime, backend and whichever inherited handles it collects)
   instead of destroying it — destroying it is what used to crash.
@@ -291,9 +294,7 @@ settings through them. In a forked child on macOS, do not:
 It makes no difference whether the parent used the SDK, and
 `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` does not help. Local work is
 unaffected, including `Sandbox.create` with an image that is already cached,
-apart from the runtime `v0.8.7` issue under
-[Known issues](#known-issues-at-the-pinned-runtime): a child cannot start a
-sandbox once its parent has started one.
+also after the parent started sandboxes of its own.
 On Linux the cloud backend works in a forked child.
 
 Do that work in a process that was not forked: in the parent before it forks
@@ -323,19 +324,6 @@ export MSB_HOME="$HOME/.microsandbox-rb"
 Open at runtime `v0.8.7`. See [SECURITY.md](../SECURITY.md) for the security
 advisories.
 
-- **macOS: a forked child crashes when it starts a sandbox after its parent
-  started one** (new in runtime `v0.8.6`). The runtime collects `msb`
-  processes through one `msb-reaper` thread per process, started with the
-  first sandbox. A forked child inherits the thread's channel but not the
-  thread, and a `Sandbox.create` in the child signals a libdispatch semaphore
-  that belonged to the parent: the child dies with `SIGTRAP`, which cannot be
-  rescued. The parent and its sandboxes are unaffected, and so is a child
-  whose parent has only listed sandboxes or read `Microsandbox.runtime_info`.
-  Gem `0.20.0` (runtime `v0.8.5`) does not have the problem. On Linux the
-  runtime collects children through pidfds and a forked child creates
-  sandboxes normally. Until upstream fixes it, on macOS create sandboxes only
-  in processes whose parent had not started one before the fork: fork before
-  the first sandbox, or use `Process.spawn` (or `fork` followed by `exec`).
 - **A fresh runtime home cannot create a sandbox from a directory or disk
   image**
   ([superradcompany/microsandbox#2041](https://github.com/superradcompany/microsandbox/issues/2041),

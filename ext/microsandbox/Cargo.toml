@@ -39,11 +39,18 @@ rb-sys = "0.9"
 libc = "0.2"
 
 # The microsandbox core runtime, wrapped via FFI exactly like the official
-# Python (pyo3) and Node (napi) SDKs. Pinned to the matching upstream tag so the
-# gem is self-contained and buildable anywhere (CI, release containers, end-user
+# Python (pyo3) and Node (napi) SDKs. Pinned to a tag so the gem is
+# self-contained and buildable anywhere (CI, release containers, end-user
 # source installs) without an adjacent checkout. For local development against a
 # sibling checkout, use the `paths` override in `.cargo/config.toml` (see
 # `.cargo/config.toml.example`).
+#
+# The tag is either the upstream release `Microsandbox::RUNTIME_VERSION` on
+# superradcompany/microsandbox, or `<RUNTIME_VERSION>-rb.<n>` on the gem's
+# fork ya-luotao/microsandbox: that upstream release plus the core patches the
+# gem needs before upstream ships them. Crate versions stay the upstream ones,
+# so the `msb` the gem launches is still exactly the upstream release. The
+# patches carried and when each goes away: DESIGN.md, "Core patches".
 #
 # Features are listed explicitly (default-features = false). Two SDK features
 # must stay OFF: "download-binaries" (its build.rs downloads the msb + libkrunfw
@@ -59,13 +66,13 @@ libc = "0.2"
 # `microsandbox-network` is a direct dependency only for its builder/config
 # types; `default-features = false` keeps its packet-processing engine out of
 # this extension (the SDK depends on it the same way).
-microsandbox = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.8.7", default-features = false, features = ["cloud", "keyring", "local", "net", "ssh"] }
-microsandbox-network = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.8.7", default-features = false }
+microsandbox = { git = "https://github.com/ya-luotao/microsandbox", tag = "v0.8.7-rb.1", default-features = false, features = ["cloud", "keyring", "local", "net", "ssh"] }
+microsandbox-network = { git = "https://github.com/ya-luotao/microsandbox", tag = "v0.8.7-rb.1", default-features = false }
 # `microsandbox-utils` is a direct dependency only for `msb_binary_filename` /
 # `libkrunfw_filename`, which the SDK does not re-export: the runtime-home
 # self-check (`Native.runtime_home_pair`) must name exactly the files the
 # resolver's `runtime_in_home` expects. Already in the dependency graph.
-microsandbox-utils = { git = "https://github.com/superradcompany/microsandbox", tag = "v0.8.7" }
+microsandbox-utils = { git = "https://github.com/ya-luotao/microsandbox", tag = "v0.8.7-rb.1" }
 
 # Async core bridged to Ruby's synchronous API via a blocking tokio runtime.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }

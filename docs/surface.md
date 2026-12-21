@@ -95,10 +95,7 @@ counterpart, and [DESIGN.md](../DESIGN.md) explains how the layers fit.
   (see [runtime.md](runtime.md#forking-puma-resque-solid-queue)). On macOS a
   forked child must not build network clients — cloud backends, image pulls,
   `Image.load`, runtime install — or it crashes (see
-  [runtime.md](runtime.md#macos-no-network-clients-in-a-forked-child)); at
-  runtime `v0.8.7` it also crashes when it starts a sandbox after its parent
-  started one (see
-  [runtime.md](runtime.md#known-issues-at-the-pinned-runtime)).
+  [runtime.md](runtime.md#macos-no-network-clients-in-a-forked-child)).
 
 Create options span resources (`cpus`/`memory`/`max_cpus`/`max_memory`),
 `env`/`workdir`/`labels`/`user`/`hostname`/`shell`, named `scripts`, the image

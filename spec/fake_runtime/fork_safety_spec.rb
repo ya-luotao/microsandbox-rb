@@ -18,10 +18,10 @@ RSpec.describe "a sandbox handle across fork", :fake_runtime do
       name = unique_sandbox_name("fr-fork")
       script = File.expand_path("../support/fake_runtime/fork_sandbox.rb", __dir__)
       env = {"MSB_HOME" => home, "MSB_PATH" => nil, "MSB_LIBKRUNFW_PATH" => nil, "FAKE_RELAY_LOG" => nil}
-      out, err, status = Open3.popen3(env, RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), script, home, name) do |stdin, stdout, stderr, waiter|
+      out, err, status = Open3.popen3(env, RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), script, home, name, pgroup: true) do |stdin, stdout, stderr, waiter|
         stdin.close
         unless waiter.join(60)
-          Process.kill("KILL", waiter.pid)
+          Process.kill("KILL", -waiter.pid) # the probe and its forked child
           waiter.join
           raise "fork probe did not finish within 60s (killed): #{stderr.read}"
         end

@@ -74,7 +74,12 @@ Deeper architecture is in `DESIGN.md`; usage in `README.md` (overview) and the p
    stale). This tracks the upstream runtime, NOT the gem version. Bump it only when adopting a new
    upstream release, keep all three deps on the same tag, AND update `Microsandbox::RUNTIME_VERSION`
    in `lib/microsandbox/version.rb` to match — `spec/unit/version_spec.rb` asserts the constant
-   equals the tag on every upstream git dep, so none can silently go stale.
+   equals the tag on every upstream git dep, so none can silently go stale. While the gem carries
+   core patches, the three deps point at the gem's fork `ya-luotao/microsandbox` on the tag
+   `<RUNTIME_VERSION>-rb.<n>` (the upstream release plus one commit per patch; `RUNTIME_VERSION`
+   stays the upstream release, since `msb` is still the upstream binary). The spec accepts either
+   form, never a mix. Adopting a new release moves the unshipped patches onto it or drops the
+   fork. See DESIGN.md "Core patches".
 3. **Companion binaries gem** — `Microsandbox::Binaries::VERSION`
    (`binaries/lib/microsandbox/binaries.rb`) MUST equal `Microsandbox::VERSION`, and
    `Microsandbox::Binaries::RUNTIME_VERSION` MUST equal `Microsandbox::RUNTIME_VERSION`.

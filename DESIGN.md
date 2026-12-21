@@ -263,6 +263,23 @@ nothing that runs under them calls into Ruby or releases the GVL — Ruby
 exceptions are built after they are released. A Ruby-level `fork` needs the
 GVL, so a child never inherits one of them locked.
 
+The core keeps one piece of process-wide state of its own that the binding
+cannot reach. Since runtime `v0.8.6` it collects the `msb` processes it
+spawns without a `SIGCHLD` handler: through Tokio and pidfds on Linux, and
+through one `msb-reaper` thread per process on macOS and wherever pidfds are
+unavailable. That thread starts before the first `msb` spawn, and every
+launch spawns `msb` for its capability probe first, so a launch that then
+fails starts it too. Upstream keeps the thread's channel in a set-once
+static, which a forked child inherits without the thread. The gem's core
+carries a patch (Core patches, 1) that applies this section's rule there:
+the child neither uses nor drops the inherited sender and starts a thread of
+its own. Against an unpatched `v0.8.6`+ core, a forked child on macOS whose
+parent had spawned `msb` dies with `SIGTRAP` at its first launch (sending
+wakes a libdispatch semaphore that belonged to the parent); on Linux the
+pidfd path never touches the thread, but a child that falls back to it
+hands its `msb` processes to a thread that does not exist, and they are
+never collected.
+
 Limits, by design:
 
 - **Inherited file descriptors.** A child inherits the parent's open fds,
@@ -279,6 +296,16 @@ Limits, by design:
   then waits on that inherited lock forever. The binding cannot close this
   window. Forking while another thread is inside a call is unsupported, as
   with any threaded native library.
+- **Core work still running after a call.** A stop leaves a cache sweep
+  running on a runtime thread for a moment after `stop` returns
+  (`STOP_MEMORY_SWEEPS` in the core's `context/local/sandbox/stop.rs`, there
+  since runtime `v0.8.5` at least). A fork at an instant when that sweep
+  holds the registry's lock leaves the lock held in the child, and the
+  child's first `stop` then waits on it forever. It shows when a parent
+  forks straight after stopping a sandbox (seen once in local runs of
+  `spec/fake_runtime/fork_launch_spec.rb` before its parent was changed to
+  keep its sandbox running across the fork). The binding cannot reach the
+  lock. Do not fork straight after a stop.
 - **Other libraries.** The SDK no longer touches inherited state; code that
   reaches it some other way can still hang or trap.
 - **macOS system frameworks.** On macOS a forked child that has not called
@@ -307,7 +334,8 @@ Limits, by design:
   that only required the gem dies the same way, and
   `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` does not prevent it. Calls that
   stay on the local catalog and runtime are unaffected, including
-  `Sandbox.create` with an image already in the cache. On Linux the cloud
+  `Sandbox.create` with an image already in the cache, also after the parent
+  launched sandboxes (with the core's reaper patch above). On Linux the cloud
   case is exercised by `spec/unit/fork_safety_spec.rb` and works (those
   examples are skipped on macOS). On macOS, do this work in a process that
   was not forked — the parent before it forks, or a fresh one
@@ -322,9 +350,12 @@ Limits, by design:
   reuse.
 
 `spec/unit/fork_safety_spec.rb` (catalog only, no runtime),
-`spec/fake_runtime/fork_safety_spec.rb` (a live handle over the fake `msb`)
-and `spec/integration/fork_safety_spec.rb` (a real microVM) pin the behaviour;
-each forks from a probe process of its own.
+`spec/fake_runtime/fork_safety_spec.rb` (a live handle over the fake `msb`),
+`spec/fake_runtime/fork_launch_spec.rb` (a child launches after its parent
+launched, failed a launch, or only read the catalog) and
+`spec/integration/fork_safety_spec.rb` (a real microVM) pin the behaviour;
+each forks from a probe process of its own. On Linux they exercise the
+reaper's pidfd path only; the core patch's own unit test covers the thread.
 
 ## Error mapping
 
@@ -444,14 +475,46 @@ extension.
 ## Core-crate dependency (self-contained)
 
 `ext/microsandbox/Cargo.toml` depends on the core crate via a **pinned git tag**
-(every upstream git dependency — `microsandbox`, `microsandbox-network`,
-`microsandbox-utils` — on
-the one tag recorded in `Microsandbox::RUNTIME_VERSION`), so the gem builds anywhere
+(every core git dependency — `microsandbox`, `microsandbox-network`,
+`microsandbox-utils` — on one tag: the upstream release recorded in
+`Microsandbox::RUNTIME_VERSION`, or the gem's patched fork of that release, see
+[Core patches](#core-patches)), so the gem builds anywhere
 — CI and end-user source installs —
 without an adjacent checkout. For fast local development against a sibling
 microsandbox checkout, copy `.cargo/config.toml.example` to `.cargo/config.toml`
 (gitignored); its `paths` override builds against the local crates instead of
 git. The override must never be committed — it would break container builds.
+
+### Core patches
+
+A core patch is a fix the gem needs before upstream releases it. Patches live
+on the gem's fork, [ya-luotao/microsandbox](https://github.com/ya-luotao/microsandbox):
+a branch `rb/<RUNTIME_VERSION>` starts at the upstream release tag and carries
+one commit per patch, tagged `<RUNTIME_VERSION>-rb.<n>`, and the three core git
+dependencies pin that tag (`spec/unit/version_spec.rb` accepts either form,
+never a mix). Only SDK crates compiled into the extension change. `msb`,
+`libkrunfw` and the guest agent stay the upstream release binaries (the
+companion gem vendors them from the upstream release, checked against
+`binaries/checksums/`; the first-use install downloads the same release), and
+the crate versions stay the upstream ones, so the
+launch contract still accepts exactly the upstream `msb`. Each patch is meant
+to go upstream. Adopting a new upstream release moves the patches upstream
+has not shipped onto the new tag, or drops the fork when none are left.
+
+Carried at `v0.8.7-rb.1`:
+
+1. **A forked child starts its own `msb` reaper thread**
+   (`sdk/rust/lib/runtime/child_reaper.rs`; see [Fork safety](#fork-safety)).
+   Upstream `v0.8.6` and `v0.8.7` keep the thread's sender in a set-once
+   static, so a forked child on macOS dies with `SIGTRAP` at its first launch
+   once its parent has spawned `msb`. The patch publishes the sender with the
+   pid that started the thread, without a lock, the way upstream publishes
+   its default local context (`context/default_local.rs`); a process with
+   another pid leaves the inherited entry alone (never sent on, never
+   dropped) and starts and publishes its own thread.
+   Pinned by `spec/fake_runtime/fork_launch_spec.rb` (which fails against the
+   unpatched core on macOS) and `spec/integration/fork_safety_spec.rb`. Drop
+   it once an upstream release fixes this.
 
 ## Packaging & releases
 
