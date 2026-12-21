@@ -26,7 +26,7 @@ pub struct FsReadStreamHandle {
 
 struct ReadParts {
     stream: Arc<Mutex<FsReadStream>>,
-    /// Released at end of stream or on the first error (see `run_pin.rs`).
+    /// The opening sandbox's run, if it was pinned (see `run_pin.rs`).
     pin: Arc<RunPin>,
 }
 
@@ -43,18 +43,22 @@ impl FsReadStreamHandle {
         }
     }
 
-    /// Next chunk of bytes (ASCII-8BIT), or nil at end of stream.
+    /// Next chunk of bytes (ASCII-8BIT), or nil at end of stream. On a pinned
+    /// sandbox a chunk is handed over only while its run is confirmed running,
+    /// including chunks queued before the run ended.
     fn recv(&self) -> Result<Option<RString>, Error> {
         let parts = self.inner.get()?;
         let stream = Arc::clone(&parts.stream);
         let pin = Arc::clone(&parts.pin);
         let chunk = block_on(async move {
-            let result = stream.lock().await.recv().await;
-            let result = pin.check(result).await;
-            if !matches!(result, Ok(Some(_))) {
-                pin.release();
+            if let Some(error) = pin.ended() {
+                return Err(error);
             }
-            result
+            let chunk = pin.check(stream.lock().await.recv().await).await?;
+            if chunk.is_some() {
+                pin.confirm_item().await?;
+            }
+            Ok(chunk)
         })?
         .map_err(error::to_ruby)?;
         Ok(chunk.map(|bytes| ruby().str_from_slice(bytes.as_ref())))
@@ -68,7 +72,7 @@ pub struct FsWriteSinkHandle {
 
 struct WriteParts {
     sink: Arc<Mutex<Option<FsWriteSink>>>,
-    /// Released on close or on the first error (see `run_pin.rs`).
+    /// The opening sandbox's run, if it was pinned (see `run_pin.rs`).
     pin: Arc<RunPin>,
 }
 
@@ -94,15 +98,11 @@ impl FsWriteSinkHandle {
         let pin = Arc::clone(&parts.pin);
         let result = block_on(async move {
             let guard = sink.lock().await;
-            let result = match guard.as_ref() {
-                Some(sink) => sink.write(&bytes).await,
-                None => return None,
-            };
-            let result = pin.check(result).await;
-            if result.is_err() {
-                pin.release();
+            let sink = guard.as_ref()?;
+            if let Some(error) = pin.ended() {
+                return Some(Err(error));
             }
-            Some(result)
+            Some(pin.check(sink.write(&bytes).await).await)
         })?;
         match result {
             Some(r) => r.map_err(error::to_ruby),
@@ -122,12 +122,13 @@ impl FsWriteSinkHandle {
         // can no longer close it).
         block_on(async move {
             let taken = sink.lock().await.take();
-            let result = match taken {
-                Some(sink) => pin.check(sink.close().await).await,
-                None => Ok(()),
-            };
-            pin.release();
-            result
+            match (taken, pin.ended()) {
+                // The run is gone: nothing can finish the file. Drop the sink
+                // and report the same error the failed write did.
+                (Some(_), Some(ended)) => Err(ended),
+                (Some(sink), None) => pin.check(sink.close().await).await,
+                (None, _) => Ok(()),
+            }
         })?
         .map_err(error::to_ruby)
     }

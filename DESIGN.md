@@ -367,17 +367,28 @@ and the Rust→class mapping in `sdk/python/src/error.rs`.
 
 One mapping depends on state, not just the variant. On a sandbox pinned to
 its run (`Sandbox#pin_run`, `SandboxHandle#connect`), the core refuses every
-operation that *starts* after the run ended with `SandboxNotRunning`. An
-operation already in flight when another process stops the sandbox fails
-with whatever the dropped transport reports instead ("agent client error:
-client closed", "exec session ended without exit event", a filesystem stream
-closed early). `run_pin.rs` captures the pinned sandbox when the operation,
-stream or exec handle starts. If the operation fails, or an exec stream ends
-without its exit event, it asks the core whether the pinned run is still the
-running one (`holds_running_run`, a catalog read). If not, it reports
-`SandboxNotRunning`, keeping the original message. Unpinned sandboxes skip
-all of this. Streams and exec handles drop the captured sandbox when they
-reach their end, so a leftover handle cannot keep an owned run alive.
+operation that *starts* after the run ended with `SandboxNotRunning`. Work
+already open when another process stops the sandbox needs more, and
+`run_pin.rs` supplies it. When an operation, stream or exec handle opens, it
+takes the core's `RunWatch` for the run. The watch holds neither the agent
+connection nor the run, so `Sandbox#close` is not mistaken for a stop and a
+leftover handle keeps nothing alive.
+
+- **Queued data.** The agent client queues frames per stream (bounded, so its
+  reader may not even have seen the connection close). A stream chunk or exec
+  output event is handed over only if the run was confirmed running in the
+  catalog within the last 50 ms, re-checked at once when the run's connection
+  has closed. One check costs about 0.4 ms; checking every exec event would
+  make a chatty command several times slower.
+- **Connection-loss errors.** An operation in flight fails with what the
+  dropped transport reports ("agent client error: client closed", "exec
+  session ended without exit event", a filesystem stream closed early). Only
+  those errors become `SandboxNotRunning`, and only when the run is confirmed
+  gone. Definite results (`ExecTimeout`, `ExecFailed`, guest-reported
+  filesystem errors, exit statuses) are never rewritten.
+
+Once a handle finds its run gone, every later call on it reports the same
+`SandboxNotRunning`. Unpinned sandboxes skip all of this.
 
 ## Runtime binary (`msb` + `libkrunfw`)
 

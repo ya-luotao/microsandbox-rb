@@ -100,26 +100,93 @@ RSpec.describe "strict connect (pinned runs)", :integration do
     writer = sb.fs.write_stream("/root/sink")
     writer.write("a" * 65_536)
     long_exec = sb.exec_stream("/bin/sleep", ["60"])
+    # Its start and output events arrive now and stay queued, unread.
     streamed = sb.exec_stream("/bin/sh", ["-c", "echo started; sleep 60"])
+    sleep 0.5
 
     stop_in_another_process(name)
     expect(state(name)).to eq([:stopped, id])
     expect(sb.holds_running_run?).to be(false)
 
     not_running = Microsandbox::SandboxNotRunningError
-    # Chunks already delivered may still be read; the stream must end in an
-    # error, never in a quiet (truncated) end of file.
+    # Data queued before the stop is not handed over after it: the very next
+    # chunk or event raises, and the handle keeps raising.
+    delivered = 0
+    expect { reader.each { |chunk| delivered += chunk.bytesize } }.to raise_error(not_running)
+    expect(delivered).to eq(0)
     expect { reader.each { |_chunk| nil } }.to raise_error(not_running)
-    expect {
-      writer.write("b" * 65_536)
-      writer.close
-    }.to raise_error(not_running)
+    events = []
+    expect { streamed.each { |event| events << event } }.to raise_error(not_running)
+    expect(events).to be_empty
+    # A write fails, and so does the close after it (not a filesystem error).
+    expect { writer.write("b" * 65_536) }.to raise_error(not_running)
+    expect { writer.close }.to raise_error(not_running)
     expect { long_exec.wait }.to raise_error(not_running)
-    expect { streamed.each { |_event| nil } }.to raise_error(not_running)
 
     expect_guest_operations_refused(sb)
     sleep 1
     expect(state(name)).to eq([:stopped, id])
+  end
+
+  it "never lets a pinned or closed object adopt the run a restarting modify would start" do
+    name = boot
+    handle = Microsandbox::Sandbox.get(name)
+    sb = handle.connect(timeout: 5)
+    closed = handle.connect(timeout: 5)
+    closed.close
+
+    [sb, closed].each do |object|
+      expect { object.modify(env: {"TESTPIN" => "1"}, policy: :restart) }
+        .to raise_error(Microsandbox::UnsupportedError, /pinned/)
+    end
+    # Refused before any change: same run, nothing restarted.
+    expect(sb.holds_running_run?).to be(true)
+    expect(closed.holds_running_run?).to be(false)
+    expect(sb.exec("/bin/sh", ["-c", "echo ${TESTPIN:-unset}"]).stdout).to include("unset")
+    expect { closed.exec("/bin/true", []) }.to raise_error(Microsandbox::SandboxNotRunningError)
+  end
+
+  # An unpinned object boots the stopped sandbox while another thread pins it.
+  # pin_run waits for that start, so whichever run it pins is the run the
+  # object keeps: never "not holding" at return and holding a new run later.
+  it "pins one run even while a start is in progress on the same object" do
+    name = unique_sandbox_name("rb-strict")
+    created << name
+    sb = Microsandbox::Sandbox.create(name, image: image, detached: true)
+    stop_in_another_process(name)
+
+    starter = Thread.new do
+      sb.exec("/bin/true", [])
+    rescue Microsandbox::Error => e
+      e
+    end
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
+    # Handle status is a snapshot taken at lookup, so look up each time.
+    while starter.alive? && Microsandbox::Sandbox.get(name).status != :starting
+      break if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      sleep 0.01
+    end
+    sb.pin_run
+    held_at_pin = sb.holds_running_run?
+    starter.join
+    expect(sb.holds_running_run?).to eq(held_at_pin)
+    if held_at_pin
+      expect(sb.exec("/bin/true", []).exit_code).to eq(0)
+    else
+      expect { sb.exec("/bin/true", []) }.to raise_error(Microsandbox::SandboxNotRunningError)
+      expect(Microsandbox::Sandbox.get(name).status).not_to eq(:running)
+    end
+  end
+
+  # close releases the object's connection; it is not a stop. Work opened
+  # before it keeps its own results.
+  it "keeps definite results of work opened before close" do
+    name = boot
+    sb = Microsandbox::Sandbox.get(name).connect(timeout: 5)
+    timed = sb.exec_stream("/bin/sleep", ["10"], timeout: 0.2)
+    sb.close
+    expect { timed.wait }.to raise_error(Microsandbox::ExecTimeoutError)
+    expect(Microsandbox::Sandbox.get(name).connect(timeout: 5).exec("/bin/true", []).exit_code).to eq(0)
   end
 
   it "makes the creating process's own object strict with create(...).pin_run" do
@@ -209,6 +276,8 @@ RSpec.describe "strict connect (pinned runs)", :integration do
         break
       end
       expect(refused).not_to be_nil, "200 connections were all accepted; the relay limit is gone"
+      # The limit itself was reached, not some unrelated early failure.
+      expect(held.size).to be >= 127
 
       held.each(&:close)
       again = handle.connect(timeout: 3)
@@ -226,14 +295,17 @@ RSpec.describe "strict connect (pinned runs)", :integration do
     expect(Microsandbox::Sandbox.get(name).status).to eq(:running)
   end
 
-  it "refuses to close an object that owns its sandbox's lifecycle" do
+  it "refuses to close an owner until its run has ended" do
     name = unique_sandbox_name("rb-strict")
     created << name
     owner = Microsandbox::Sandbox.create(name, image: image)
     expect(owner.owns_lifecycle?).to be(true)
     expect { owner.close }.to raise_error(Microsandbox::SandboxStillRunningError)
     expect(owner.exec("/bin/true", []).exit_code).to eq(0)
-  ensure
-    owner&.stop_with_timeout(30)
+
+    owner.stop_with_timeout(30)
+    expect(owner.owns_lifecycle?).to be(true)
+    expect { owner.close }.not_to raise_error
+    expect(Microsandbox::Sandbox.get(name).status).to eq(:stopped)
   end
 end

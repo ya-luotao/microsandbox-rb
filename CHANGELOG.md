@@ -25,10 +25,17 @@ their behaviour: `connect_or_start`, `connect_or_create` and unpinned
   they raise `SandboxNotRunningError`. Before, the first such operation
   after another process stopped the sandbox booted it again under the
   caller (same `id`). Streams and exec handles opened from a pinned object
-  raise `SandboxNotRunningError` too when the run ends under them: the next
-  `read_stream` chunk (never a quiet, truncated end), a `write_stream` write
-  or close, `ExecHandle#wait`/`#collect`/`#signal`/`#kill`, stdin writes,
-  and an exec stream that ends without an exit event. `pin_run` raises
+  stop at the run's end too: a `read_stream` chunk or exec output event is
+  handed over only if the run was confirmed running within the last 50 ms,
+  so data queued before a stop is not delivered after it. A `write_stream`
+  write or close, `ExecHandle#wait`/`#collect`/`#signal`/`#kill`, stdin
+  writes, and an exec stream that ends without an exit event raise
+  `SandboxNotRunningError` when the connection drops because the run ended.
+  Complete results (an exit status, `ExecTimeoutError`, a guest-reported
+  filesystem error) are returned as they are. A pinned object never adopts
+  another run: a `modify` through it that would restart the sandbox raises
+  `UnsupportedError` before changing anything. `pin_run` waits for a start
+  in progress on the object and pins the run it started. It raises
   `SandboxNotRunningError` on an object that holds no run.
 - **`Sandbox#run_pinned?`** and **`Sandbox#holds_running_run?`**: whether the
   object is pinned, and whether its run is still the sandbox's running run
@@ -38,10 +45,12 @@ their behaviour: `connect_or_start`, `connect_or_create` and unpinned
   at most 128 client connections, and a graceful stop needs a free one: with
   all of them held, `stop` from any process fails ("handshake: early eof").
   `close` raises `SandboxStillRunningError` on an object that owns the
-  sandbox's lifecycle; `detach` or stop it first.
+  sandbox's lifecycle while its run has not ended; stop or `detach` it first.
+- Local sandboxes only: on a remote (cloud) sandbox `connect`, `pin_run`,
+  `holds_running_run?` and `close` raise `UnsupportedError`.
 - Runtime: the core gains `Sandbox::pin_run`, `is_run_pinned`,
-  `holds_running_run` and `close`, carried as a patch on upstream `v0.8.7`
-  and proposed upstream.
+  `holds_running_run`, `watch_run` (`RunWatch`) and `close`, carried as a
+  patch on upstream `v0.8.7` and proposed upstream.
 
 ## [0.21.0]
 

@@ -198,12 +198,28 @@ sb.close                   # free the relay connection now, not at GC
 From then on, guest operations (`exec`, `shell`, `fs`, `ping`, `touch`,
 `attach`, `ssh`) never start the sandbox and never follow a later run. Once
 that run is stopped, crashed, draining or restarted by anyone, they raise
-`Microsandbox::SandboxNotRunningError`. The streams and exec handles opened
-from it do the same when the run ends under them: the next `read_stream`
-chunk, a `write_stream` write or close, an `ExecHandle#wait`/`#collect`, or an
-exec stream that ends without an exit event. To use the sandbox again, look it
-up and connect again. A same-name replacement raises
+`Microsandbox::SandboxNotRunningError`. To use the sandbox again, look it up
+and connect again. A same-name replacement raises
 `Microsandbox::SandboxReplacedError`, as everywhere else.
+
+Streams and exec handles opened from it stop at the run's end too. A
+`read_stream` chunk or an exec output event is handed over only if the run was
+confirmed running within the last 50 ms (a catalog read costs well under a
+millisecond, so this keeps chatty streams fast). Data that was already queued
+when the run stopped is therefore not delivered after the stop: the next chunk
+or event raises `SandboxNotRunningError`, and so does every later call on that
+handle. A `write_stream` write or close, stdin, `ExecHandle#wait`/`#collect`,
+and an exec stream that ends without an exit event raise it when the
+connection drops under them. Results that were already complete are returned
+as they are: an exit status, an exec timeout (`ExecTimeoutError`), a
+guest-reported filesystem error.
+
+The pinned object never adopts another run. A `modify` through it that would
+restart the sandbox raises `Microsandbox::UnsupportedError` before changing
+anything; apply it through `Sandbox.get(name)` instead. Strict connections are
+local-only: on a remote (cloud) sandbox, `connect`, `pin_run`,
+`holds_running_run?` and `close` raise `UnsupportedError`, because the gem
+cannot verify which run a remote sandbox is on.
 
 The process that creates a sandbox can pin its own object the same way,
 without a second connection:
@@ -212,8 +228,10 @@ without a second connection:
 sb = Microsandbox::Sandbox.create("box", image: "public.ecr.aws/docker/library/alpine:latest").pin_run
 ```
 
-`Sandbox#pin_run` cannot be undone. Explicit lifecycle calls on the object
-(`stop`, `kill`, `restart`, ...) keep their meaning. `Sandbox#run_pinned?`
+`Sandbox#pin_run` cannot be undone. If a start of the sandbox is in progress
+on that object (an unpinned object's guest operation booting it), `pin_run`
+waits for it and pins the run it started. Explicit lifecycle calls on the
+object (`stop`, `kill`, `restart`, ...) keep their meaning. `Sandbox#run_pinned?`
 reports the pin, and `Sandbox#holds_running_run?` checks, without starting or
 connecting anything, whether the object's run is still the running one.
 
@@ -222,8 +240,11 @@ connected `Sandbox` holds one until it is garbage-collected. `Sandbox#close`
 releases it at once (after the streams and exec handles opened from it are
 done) and pins the object, so later guest operations raise
 `SandboxNotRunningError` rather than reconnecting. `close` refuses an object
-that owns the sandbox's lifecycle (`owns_lifecycle?`), since dropping that
-owner stops the sandbox: `detach` or stop it first.
+that owns the sandbox's lifecycle (`owns_lifecycle?`) while its run has not
+ended, since dropping that owner stops the sandbox: stop it or `detach` it
+first. A graceful stop also needs a free relay connection: with all 128 held,
+`stop` fails from every process ("handshake: early eof"), so close the
+connections you no longer use.
 
 ## Restoring from a snapshot
 

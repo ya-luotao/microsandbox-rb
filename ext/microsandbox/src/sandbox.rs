@@ -974,7 +974,8 @@ impl Sandbox {
     /// never start it or attach to a later run, and fail with
     /// `SandboxNotRunningError` once that run is no longer running.
     fn pin_run(&self) -> Result<(), Error> {
-        self.inner.get()?.pin_run().map_err(error::to_ruby)
+        let inner = self.inner.get()?;
+        block_on(inner.pin_run())?.map_err(error::to_ruby)
     }
 
     fn run_pinned(&self) -> Result<bool, Error> {
@@ -988,7 +989,7 @@ impl Sandbox {
     }
 
     /// Release this sandbox's agent connection (pins it first; refused while it
-    /// owns the run's lifecycle).
+    /// owns a run that has not ended).
     fn close(&self) -> Result<(), Error> {
         let inner = self.inner.get()?;
         block_on(inner.close())?.map_err(error::to_ruby)
@@ -3150,7 +3151,7 @@ impl SbHandle {
                 Some(timeout) => inner.connect_with_timeout(timeout).await,
                 None => inner.connect().await,
             }?;
-            sandbox.pin_run()?;
+            sandbox.pin_run().await?;
             if !sandbox.holds_running_run().await? {
                 return Err(microsandbox::MicrosandboxError::SandboxNotRunning(format!(
                     "'{}' is no longer running",

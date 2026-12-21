@@ -34,8 +34,8 @@ struct ExecParts {
 struct ExecLifetime {
     control: microsandbox::ExecControl,
     terminal: AtomicBool,
-    /// Shared by the reader and the stdin sink; released once the session has
-    /// ended or failed (see `run_pin.rs`).
+    /// The opening sandbox's run, if it was pinned (see `run_pin.rs`).
+    /// Shared by the reader and the stdin sink.
     pin: RunPin,
 }
 
@@ -45,8 +45,6 @@ impl ExecLifetime {
         if matches!(result, Ok(_) | Err(ExecFailed(_) | ExecTimeout(_))) {
             self.terminal.store(true, Ordering::Relaxed);
         }
-        // `wait`/`collect` consume the session either way.
-        self.pin.release();
     }
 }
 
@@ -93,27 +91,30 @@ impl ExecHandle {
         self.id.clone()
     }
 
-    /// Next event as a Hash, or nil when the stream ends. On a pinned sandbox
-    /// a stream that ends without an exit event because the run stopped raises
-    /// `SandboxNotRunningError` instead of ending quietly.
+    /// Next event as a Hash, or nil when the stream ends. On a pinned
+    /// sandbox, output events are handed over only while the run is confirmed
+    /// running (including events queued before it ended), and a stream that
+    /// ends without an exit event because the run ended raises
+    /// `SandboxNotRunningError` instead of ending quietly. Exit and spawn
+    /// failure events are definite results and are always delivered.
     fn recv(&self) -> Result<Option<RHash>, Error> {
         let parts = self.inner.get()?;
         let event = block_on(async {
-            let event = parts.handle.lock().await.recv().await;
             let lifetime = &parts.lifetime;
+            if let Some(error) = lifetime.pin.ended() {
+                return Err(error);
+            }
+            let event = parts.handle.lock().await.recv().await;
             match &event {
                 Some(
                     microsandbox::ExecEvent::Exited { .. } | microsandbox::ExecEvent::Failed(_),
                 ) => {
                     lifetime.terminal.store(true, Ordering::Relaxed);
-                    lifetime.pin.release();
                 }
-                Some(_) => {}
-                None if lifetime.terminal.load(Ordering::Relaxed) => lifetime.pin.release(),
+                Some(_) => lifetime.pin.confirm_item().await?,
+                None if lifetime.terminal.load(Ordering::Relaxed) => {}
                 None => {
-                    let ended = lifetime.pin.ended().await;
-                    lifetime.pin.release();
-                    if let Some(error) = ended {
+                    if let Some(error) = lifetime.pin.ended_early().await {
                         return Err(error);
                     }
                 }

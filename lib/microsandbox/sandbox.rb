@@ -139,11 +139,14 @@ module Microsandbox
     # and on the streams and exec handles opened from it raises
     # {SandboxNotRunningError} instead of booting the VM again. It never owns
     # the run's lifecycle; release its agent connection with {Sandbox#close}.
+    # Local sandboxes only.
     # @param timeout [Numeric, nil] local agent handshake timeout in seconds
     #   (the core's default is 10)
     # @raise [SandboxNotRunningError] if the sandbox is not running (including
     #   one that is draining)
     # @raise [SandboxReplacedError] if the name now refers to a different sandbox
+    # @raise [UnsupportedError] for a remote (cloud) sandbox, whose run cannot
+    #   be verified
     # @return [Sandbox] the pinned, live sandbox
     def connect(timeout: nil)
       opts = timeout.nil? ? {} : {"timeout" => Sandbox.send(:coerce_duration, timeout, "timeout")}
@@ -2391,14 +2394,24 @@ module Microsandbox
     # {#touch}, {#attach}, {#ssh}) never start the sandbox and never follow a
     # later run: once the pinned run is no longer running (stopped, crashed,
     # draining, or restarted by anyone), they raise {SandboxNotRunningError}.
-    # So do the streams and exec handles opened from this object when the run
-    # ends under them (the next chunk, write, +wait+ or +collect+).
+    # So do the streams and exec handles opened from this object once the run
+    # ends: a stream chunk or exec output event is handed over only if the run
+    # was confirmed running within the last 50 ms, so data queued before the
+    # stop is not delivered after it. Writes, +wait+, +collect+ and stdin
+    # raise it when the run ended under them. Results that were already
+    # complete (an exit status, an exec timeout, a guest-reported error) are
+    # returned as they are.
     #
-    # Explicit lifecycle calls on this object ({#stop}, {#kill}, {#restart},
-    # ...) keep their meaning. The pin cannot be undone; use {Sandbox.get} for
-    # a fresh handle. For a sandbox this process creates, pin the returned
-    # object: <tt>Sandbox.create(...).pin_run</tt>.
+    # The object never adopts another run: a {#modify} through it that would
+    # restart the sandbox raises {UnsupportedError} before changing anything.
+    # Other explicit lifecycle calls ({#stop}, {#kill}, {#restart}, ...) keep
+    # their meaning. The pin cannot be undone; use {Sandbox.get} for a fresh
+    # handle. For a sandbox this process creates, pin the returned object:
+    # <tt>Sandbox.create(...).pin_run</tt>. If a start of this sandbox is in
+    # progress on this object, +pin_run+ waits for it and pins the run it
+    # started.
     # @raise [SandboxNotRunningError] if this object holds no run
+    # @raise [UnsupportedError] for a remote (cloud) sandbox
     # @return [self]
     def pin_run
       @native.pin_run
@@ -2415,6 +2428,7 @@ module Microsandbox
     # Read-only: never starts the sandbox or connects to another run.
     # @raise [SandboxReplacedError] if the name now refers to a different sandbox
     # @raise [SandboxNotFoundError] if the sandbox was removed
+    # @raise [UnsupportedError] for a remote (cloud) sandbox
     # @return [Boolean] false when this object holds no run (closed, or never
     #   started), or its run is draining, has ended, or was followed by a
     #   later run
@@ -2429,8 +2443,10 @@ module Microsandbox
     # {SandboxNotRunningError} instead of reconnecting. The connection closes
     # once no stream or exec handle opened from this object is still open.
     # Closing twice is a no-op.
-    # @raise [SandboxStillRunningError] if this object owns the run's lifecycle
-    #   (see {#owns_lifecycle?}): {#detach} or stop it first
+    # @raise [SandboxStillRunningError] if this object owns its run's lifecycle
+    #   (see {#owns_lifecycle?}) and that run has not ended: dropping the
+    #   owner would stop the sandbox, so stop it or {#detach} first
+    # @raise [UnsupportedError] for a remote (cloud) sandbox
     # @return [nil]
     def close
       @native.close
