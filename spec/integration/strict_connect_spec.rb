@@ -175,7 +175,9 @@ RSpec.describe "strict connect (pinned runs)", :integration do
     streamed = sb.exec_stream("/bin/sh", ["-c", "seq 20000; sleep 60"])
     expect(streamed.each { |event| break event }).to be_a(Microsandbox::ExecEvent)
 
-    runtime = `pgrep -f "msb machine --name #{name} "`.split.map { |pid| Integer(pid) }
+    # No shell: a shell left running around pgrep would match its own pattern.
+    runtime = IO.popen(["pgrep", "-f", "msb machine --name #{name} "], &:read)
+      .split.map { |pid| Integer(pid) }
     expect(runtime.size).to eq(1)
     Process.kill(:KILL, runtime.first)
     sleep 0.5
@@ -237,7 +239,11 @@ RSpec.describe "strict connect (pinned runs)", :integration do
   it "keeps the checks of a handle whose sandbox object was closed while it opened" do
     name = boot
     handles = []
-    20.times do
+    rounds = 0
+    # Where the close lands in the open depends on the host's speed: vary it,
+    # and keep going until some opens got past the close.
+    while handles.size < 5 && rounds < 200
+      rounds += 1
       sb = Microsandbox::Sandbox.get(name).connect(timeout: 5)
       opener = Thread.new do
         sb.exec_stream("/bin/sh", ["-c", "echo before; sleep 45"])
@@ -245,11 +251,12 @@ RSpec.describe "strict connect (pinned runs)", :integration do
         nil
       end
       Thread.pass while opener.status == "run"
+      sleep(rand * 0.004)
       sb.close
       handle = opener.value
       handles << handle if handle
     end
-    expect(handles).not_to be_empty
+    expect(handles).not_to be_empty, "no open got past a concurrent close in #{rounds} rounds"
     stop_in_another_process(name)
 
     handles.each do |handle|
@@ -413,7 +420,18 @@ RSpec.describe "strict connect (pinned runs)", :integration do
       expect(held.size).to be >= 127
 
       held.each(&:close)
-      again = handle.connect(timeout: 3)
+      # The relay frees a slot once it sees the connection closed, which can
+      # take a moment; garbage collection stays off throughout.
+      again = nil
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+      until again
+        begin
+          again = handle.connect(timeout: 3)
+        rescue Microsandbox::Error
+          raise if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          sleep 0.1
+        end
+      end
       expect(again.exec("/bin/true", []).exit_code).to eq(0)
       again.close
     ensure

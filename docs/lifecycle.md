@@ -242,8 +242,9 @@ connecting anything, whether the object's run is still the running one.
 
 Each sandbox's agent relay accepts at most 128 client connections, and every
 connected `Sandbox` holds one until it is garbage-collected. `Sandbox#close`
-releases it at once (after the streams and exec handles opened from it are
-done) and pins the object, so later guest operations raise
+closes it at once (after the streams and exec handles opened from it are
+done; the relay frees the slot as soon as it sees the connection go) and pins
+the object, so later guest operations raise
 `SandboxNotRunningError` rather than reconnecting. `close` refuses an object
 that owns the sandbox's lifecycle (`owns_lifecycle?`) while its run has not
 ended, since dropping that owner stops the sandbox: stop it or `detach` it
