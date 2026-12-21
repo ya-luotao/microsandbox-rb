@@ -263,8 +263,8 @@ nothing that runs under them calls into Ruby or releases the GVL — Ruby
 exceptions are built after they are released. A Ruby-level `fork` needs the
 GVL, so a child never inherits one of them locked.
 
-The core keeps one piece of process-wide state of its own that the binding
-cannot reach. Since runtime `v0.8.6` it collects the `msb` processes it
+The core keeps process-wide state of its own that the binding cannot reach.
+Since runtime `v0.8.6` it collects the `msb` processes it
 spawns without a `SIGCHLD` handler: through Tokio and pidfds on Linux, and
 through one `msb-reaper` thread per process on macOS and wherever pidfds are
 unavailable. That thread starts before the first `msb` spawn, and every
@@ -279,6 +279,19 @@ wakes a libdispatch semaphore that belonged to the parent); on Linux the
 pidfd path never touches the thread, but a child that falls back to it
 hands its `msb` processes to a thread that does not exist, and they are
 never collected.
+
+The core also keeps a registry of the cache sweeps that completed local stops
+start (`STOP_MEMORY_SWEEPS` in the core's `context/local/sandbox/stop.rs`,
+there since runtime `v0.8.5` at least). The sweep's worker runs on a runtime
+thread for a moment after `stop` returns and takes the registry's lock a few
+times. A child forked in that moment inherits the registry without the
+worker: if the worker held the lock at the fork, the child's first `stop`
+waits on it forever, and if a sweep was still registered, the child's stops
+queue their cleanup where no worker drains it. A parent that stops a sandbox
+and forks straight after hits the first case often (15 hung children in 40
+rounds of `spec/support/fake_runtime/fork_after_stop.rb` against `rb.3`, on
+macOS). The gem's core carries a patch (Core patches, 3) that keeps the
+registry per process the same way.
 
 Limits, by design:
 
@@ -296,16 +309,6 @@ Limits, by design:
   then waits on that inherited lock forever. The binding cannot close this
   window. Forking while another thread is inside a call is unsupported, as
   with any threaded native library.
-- **Core work still running after a call.** A stop leaves a cache sweep
-  running on a runtime thread for a moment after `stop` returns
-  (`STOP_MEMORY_SWEEPS` in the core's `context/local/sandbox/stop.rs`, there
-  since runtime `v0.8.5` at least). A fork at an instant when that sweep
-  holds the registry's lock leaves the lock held in the child, and the
-  child's first `stop` then waits on it forever. It shows when a parent
-  forks straight after stopping a sandbox (seen once in local runs of
-  `spec/fake_runtime/fork_launch_spec.rb` before its parent was changed to
-  keep its sandbox running across the fork). The binding cannot reach the
-  lock. Do not fork straight after a stop.
 - **Other libraries.** The SDK no longer touches inherited state; code that
   reaches it some other way can still hang or trap.
 - **macOS system frameworks.** On macOS a forked child that has not called
@@ -533,8 +536,8 @@ launch contract still accepts exactly the upstream `msb`. Each patch is meant
 to go upstream. Adopting a new upstream release moves the patches upstream
 has not shipped onto the new tag, or drops the fork when none are left.
 
-Carried at `v0.8.7-rb.3` (`rb.1` carried the first patch only; `rb.2` had
-patch 2 without its follow-up fix):
+Carried at `v0.8.7-rb.4` (`rb.1` carried the first patch only; `rb.2` had
+patch 2 without its follow-up fix; `rb.3` had patches 1 and 2):
 
 1. **A forked child starts its own `msb` reaper thread**
    (`sdk/rust/lib/runtime/child_reaper.rs`; see [Fork safety](#fork-safety)).
@@ -569,6 +572,23 @@ patch 2 without its follow-up fix):
    `spec/integration/strict_connect_spec.rb` and the core's
    `sandbox::readiness` tests. Drop it once an upstream release ships an
    equivalent.
+3. **A forked child keeps its own stop sweeps**
+   (`sdk/rust/lib/context/local/sandbox/stop.rs`; see
+   [Fork safety](#fork-safety)). Upstream keeps the sweeps that completed
+   stops leave running in one process-wide `Mutex<HashMap>`, so a child
+   forked while a sweep's worker held the lock waits forever in its first
+   `stop`, and one forked while a sweep was registered never cleans that
+   cache. The patch publishes the registry with its process's pid, as patch 1
+   publishes the reaper's sender: a `pthread_atfork` child handler
+   unpublishes it (one atomic store), a process with another pid replaces it
+   without locking it, and each worker keeps the registry it registered in.
+   When the handler cannot be registered, the best-effort sweep is skipped
+   with a warning rather than run unprotected. Pinned by
+   `spec/fake_runtime/fork_after_stop_spec.rb` (25 rounds; against the
+   unpatched core a round hangs about one time in three on macOS) and the
+   core's `context::local::sandbox::stop` fork tests, which stage a held
+   lock and a registered sweep at a real fork. Drop it once an upstream
+   release fixes this.
 
 ## Packaging & releases
 

@@ -8,6 +8,25 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 
 ## [Unreleased]
 
+## [0.22.1]
+
+A fork-safety fix in the core (runtime `v0.8.7`, core `v0.8.7-rb.4`: `rb.3`
+plus the fix below; `msb`, `libkrunfw` and the guest agent are unchanged, so
+both gems must be `0.22.1` and `msb` stays `0.8.7`). No Ruby API change.
+
+- **Fixed: forking right after a stop could hang the child.** A stop leaves a
+  short cache cleanup running after it returns. A child forked in that moment
+  inherited the cleanup's registry without its worker, so its first `stop`
+  could wait forever on a lock the parent's worker held at the fork (about
+  one fork in three straight after a stop, in local runs on macOS), and its
+  later stops could leave their cleanup to a worker that does not exist. The
+  limit "do not fork straight after stopping a sandbox" is gone from
+  docs/runtime.md. Present since at least `0.20.0`.
+- **The core comes from the gem's fork at `v0.8.7-rb.4`**: `rb.3` plus one
+  patch that keeps the cleanup registry per process (a fork child handler
+  resets it), the way `rb.1` keeps the reaper per process. See DESIGN.md
+  "Core patches".
+
 ## [0.22.0]
 
 Strict connections that never start a stopped sandbox (runtime `v0.8.7`, core
@@ -2136,7 +2155,8 @@ microsandbox runtime, aligned with the official Python/Node/Go SDKs.
   core crate has Apple-native deps). Until precompiled gems are published,
   installing from source requires a Rust toolchain (stable >= 1.91).
 
-[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.22.1...HEAD
+[0.22.1]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.19.0...v0.20.0

@@ -265,11 +265,6 @@ Things to know:
 - **Do not fork while another thread is inside an SDK call.** That thread
   does not exist in the child, and a lock it held at that instant stays
   locked there.
-- **Do not fork straight after stopping a sandbox.** A stop leaves a short
-  cleanup running in the background after `stop` returns. A fork at the
-  wrong instant leaves that cleanup's lock held in the child, and the
-  child's first `stop` then hangs. Forking while sandboxes are running is
-  fine.
 - **Memory.** A child leaks, once, the native state it inherited (the
   parent's runtime, backend and whichever inherited handles it collects)
   instead of destroying it — destroying it is what used to crash.

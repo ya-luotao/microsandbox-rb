@@ -9,10 +9,9 @@
 # for a capability the fake runtime withholds so create fails after the
 # runtime probe, "listed" only reads the catalog), then forks. The child
 # launches a sandbox of its own and leaves through a normal `exit`; then the
-# parent stops its sandbox. The parent does not stop a sandbox right before
-# forking: the cache sweep a stop leaves running is a documented fork limit
-# (DESIGN.md, Fork safety), not what this probe pins. The child writes one
-# JSON line per step to a pipe, so the steps it finished survive if it dies.
+# parent stops its sandbox. A stop right before the fork is
+# fork_after_stop.rb's case. The child writes one JSON line per step to a
+# pipe, so the steps it finished survive if it dies.
 # Prints one JSON line.
 require "json"
 require "microsandbox"
