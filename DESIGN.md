@@ -511,7 +511,11 @@ Carried at `v0.8.7-rb.1`:
    pid that started the thread, without a lock, the way upstream publishes
    its default local context (`context/default_local.rs`); a process with
    another pid leaves the inherited entry alone (never sent on, never
-   dropped) and starts and publishes its own thread.
+   dropped) and starts and publishes its own thread. A `pthread_atfork` child
+   handler also unpublishes the entry (one atomic store) in every forked
+   child, so a descendant that gets the publisher's pid again does not take
+   the entry for its own: the binding's fork generation (above) cannot reach
+   this core static.
    Pinned by `spec/fake_runtime/fork_launch_spec.rb` (which fails against the
    unpatched core on macOS) and `spec/integration/fork_safety_spec.rb`. Drop
    it once an upstream release fixes this.
