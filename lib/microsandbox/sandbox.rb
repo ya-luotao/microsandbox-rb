@@ -2395,12 +2395,13 @@ module Microsandbox
     # later run: once the pinned run is no longer running (stopped, crashed,
     # draining, or restarted by anyone), they raise {SandboxNotRunningError}.
     # So do the streams and exec handles opened from this object once the run
-    # ends: a stream chunk or exec output event is handed over only if the run
-    # was confirmed running within the last 50 ms, so data queued before the
-    # stop is not delivered after it. Writes, +wait+, +collect+ and stdin
-    # raise it when the run ended under them. Results that were already
-    # complete (an exit status, an exec timeout, a guest-reported error) are
-    # returned as they are.
+    # ends: each stream chunk and exec output event is handed over only after
+    # the run is confirmed running, so data queued before a drain or stop is
+    # not delivered after it, and writes, stdin, close and exec
+    # +signal+/+kill+/+resize+ confirm the run before sending. +wait+ and
+    # +collect+ raise it when the run ended under them. Results that were
+    # already complete (an exit status, an exec timeout, a guest-reported
+    # error) are returned as they are.
     #
     # The object never adopts another run: a {#modify} through it that would
     # restart the sandbox raises {UnsupportedError} before changing anything.

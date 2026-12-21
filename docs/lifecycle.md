@@ -202,17 +202,21 @@ that run is stopped, crashed, draining or restarted by anyone, they raise
 and connect again. A same-name replacement raises
 `Microsandbox::SandboxReplacedError`, as everywhere else.
 
-Streams and exec handles opened from it stop at the run's end too. A
-`read_stream` chunk or an exec output event is handed over only if the run was
-confirmed running within the last 50 ms (a catalog read costs well under a
-millisecond, so this keeps chatty streams fast). Data that was already queued
-when the run stopped is therefore not delivered after the stop: the next chunk
-or event raises `SandboxNotRunningError`, and so does every later call on that
-handle. A `write_stream` write or close, stdin, `ExecHandle#wait`/`#collect`,
-and an exec stream that ends without an exit event raise it when the
-connection drops under them. Results that were already complete are returned
-as they are: an exit status, an exec timeout (`ExecTimeoutError`), a
-guest-reported filesystem error.
+Streams and exec handles opened from it stop at the run's end too. Each
+`read_stream` chunk and exec output event is handed over only after the run is
+confirmed running (two catalog reads and a process check). Data that was
+already queued when the run began draining or stopped is therefore not
+delivered after that: the next chunk or event raises `SandboxNotRunningError`,
+and so does every later call on that handle. A `write_stream` write or close,
+stdin, and `ExecHandle#signal`/`#kill`/`#resize` confirm the run before they
+send. `ExecHandle#wait`/`#collect` and an exec stream that ends without an exit
+event raise it when the connection drops under them. If the catalog cannot be
+read, the call raises that error rather than going ahead. Results that were
+already complete are returned as they are: an exit status, an exec timeout
+(`ExecTimeoutError`), a guest-reported filesystem error. Each check takes
+tens of microseconds. That shows on chatty streams and not on large reads: on
+macOS, an exec printing 200,000 lines (about 700 output events) took 170 ms
+pinned and 131 ms unpinned, and a 64 MiB `read_stream` took 22 ms either way.
 
 The pinned object never adopts another run. A `modify` through it that would
 restart the sandbox raises `Microsandbox::UnsupportedError` before changing

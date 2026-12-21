@@ -92,8 +92,8 @@ impl ExecHandle {
     }
 
     /// Next event as a Hash, or nil when the stream ends. On a pinned
-    /// sandbox, output events are handed over only while the run is confirmed
-    /// running (including events queued before it ended), and a stream that
+    /// sandbox, each output event is handed over only after the run is
+    /// confirmed running (including events queued before it ended), and a stream that
     /// ends without an exit event because the run ended raises
     /// `SandboxNotRunningError` instead of ending quietly. Exit and spawn
     /// failure events are definite results and are always delivered.
@@ -111,10 +111,10 @@ impl ExecHandle {
                 ) => {
                     lifetime.terminal.store(true, Ordering::Relaxed);
                 }
-                Some(_) => lifetime.pin.confirm_item().await?,
+                Some(_) => lifetime.pin.confirm().await?,
                 None if lifetime.terminal.load(Ordering::Relaxed) => {}
                 None => {
-                    if let Some(error) = lifetime.pin.ended_early().await {
+                    if let Some(error) = lifetime.pin.ended_early().await? {
                         return Err(error);
                     }
                 }
@@ -156,25 +156,17 @@ impl ExecHandle {
 
     fn signal(&self, sig: i32) -> Result<(), Error> {
         let lifetime = &self.inner.get()?.lifetime;
-        block_on(async { lifetime.pin.check(lifetime.control.signal(sig).await).await })?
-            .map_err(error::to_ruby)
+        block_on(lifetime.pin.send(lifetime.control.signal(sig)))?.map_err(error::to_ruby)
     }
 
     fn kill(&self) -> Result<(), Error> {
         let lifetime = &self.inner.get()?.lifetime;
-        block_on(async { lifetime.pin.check(lifetime.control.kill().await).await })?
-            .map_err(error::to_ruby)
+        block_on(lifetime.pin.send(lifetime.control.kill()))?.map_err(error::to_ruby)
     }
 
     fn resize(&self, rows: u16, cols: u16) -> Result<(), Error> {
         let lifetime = &self.inner.get()?.lifetime;
-        block_on(async {
-            lifetime
-                .pin
-                .check(lifetime.control.resize(rows, cols).await)
-                .await
-        })?
-        .map_err(error::to_ruby)
+        block_on(lifetime.pin.send(lifetime.control.resize(rows, cols)))?.map_err(error::to_ruby)
     }
 
     /// The stdin sink (only the first call returns it; nil afterwards or if
@@ -209,20 +201,12 @@ impl ExecSink {
         // Copy out while holding the GVL (see sandbox::fs_write for the rationale).
         let bytes = unsafe { data.as_slice() }.to_vec();
         let parts = self.inner.get()?;
-        block_on(async {
-            parts
-                .lifetime
-                .pin
-                .check(parts.sink.write(&bytes).await)
-                .await
-        })?
-        .map_err(error::to_ruby)
+        block_on(parts.lifetime.pin.send(parts.sink.write(&bytes)))?.map_err(error::to_ruby)
     }
 
     fn close(&self) -> Result<(), Error> {
         let parts = self.inner.get()?;
-        block_on(async { parts.lifetime.pin.check(parts.sink.close().await).await })?
-            .map_err(error::to_ruby)
+        block_on(parts.lifetime.pin.send(parts.sink.close()))?.map_err(error::to_ruby)
     }
 }
 

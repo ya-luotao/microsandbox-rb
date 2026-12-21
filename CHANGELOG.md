@@ -25,12 +25,13 @@ their behaviour: `connect_or_start`, `connect_or_create` and unpinned
   they raise `SandboxNotRunningError`. Before, the first such operation
   after another process stopped the sandbox booted it again under the
   caller (same `id`). Streams and exec handles opened from a pinned object
-  stop at the run's end too: a `read_stream` chunk or exec output event is
-  handed over only if the run was confirmed running within the last 50 ms,
-  so data queued before a stop is not delivered after it. A `write_stream`
-  write or close, `ExecHandle#wait`/`#collect`/`#signal`/`#kill`, stdin
-  writes, and an exec stream that ends without an exit event raise
-  `SandboxNotRunningError` when the connection drops because the run ended.
+  stop at the run's end too: each `read_stream` chunk and exec output event
+  is handed over only after the run is confirmed running, so data queued
+  before a drain or stop is not delivered after it. A `write_stream` write
+  or close, stdin, and `ExecHandle#signal`/`#kill`/`#resize` confirm the run
+  before sending. `ExecHandle#wait`/`#collect` and an exec stream that ends
+  without an exit event raise `SandboxNotRunningError` when the connection
+  drops because the run ended.
   Complete results (an exit status, `ExecTimeoutError`, a guest-reported
   filesystem error) are returned as they are. A pinned object never adopts
   another run: a `modify` through it that would restart the sandbox raises

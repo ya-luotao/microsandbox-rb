@@ -128,6 +128,70 @@ RSpec.describe "strict connect (pinned runs)", :integration do
     expect(state(name)).to eq([:stopped, id])
   end
 
+  # No grace period: the catalog says draining, and the very next item, send
+  # or control call on every open handle raises, with nothing delivered.
+  it "stops every open stream and handle at a drain, from the very next call" do
+    name = boot
+    sb = Microsandbox::Sandbox.get(name).connect(timeout: 5)
+    sb.shell("dd if=/dev/urandom of=/root/three bs=1M count=3 2>/dev/null")
+    reader = sb.fs.read_stream("/root/three")
+    expect(reader.each { |chunk| break chunk }.bytesize).to be > 0
+    streamed = sb.exec_stream("/bin/sh", ["-c", "seq 20000; sleep 60"])
+    expect(streamed.each { |event| break event }).to be_a(Microsandbox::ExecEvent)
+    writer = sb.fs.write_stream("/root/sink")
+    writer.write("a" * 1024)
+    untouched = sb.exec_stream("/bin/sleep", ["60"])
+
+    Microsandbox::Sandbox.get(name).request_drain
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+    while Microsandbox::Sandbox.get(name).status == :running
+      break if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      sleep 0.001
+    end
+    expect(Microsandbox::Sandbox.get(name).status).not_to eq(:running)
+
+    not_running = Microsandbox::SandboxNotRunningError
+    delivered = 0
+    expect { reader.each { |chunk| delivered += chunk.bytesize } }.to raise_error(not_running)
+    expect(delivered).to eq(0)
+    events = []
+    expect { streamed.each { |event| events << event } }.to raise_error(not_running)
+    expect(events).to be_empty
+    expect { streamed.signal(0) }.to raise_error(not_running)
+    expect { untouched.signal(0) }.to raise_error(not_running)
+    expect { writer.write("b") }.to raise_error(not_running)
+    expect { writer.close }.to raise_error(not_running)
+  end
+
+  # A close racing an open must not strip the returned handle of its checks:
+  # the run is captured before the open, not looked up again after it.
+  it "keeps the checks of a handle whose sandbox object was closed while it opened" do
+    name = boot
+    handles = []
+    20.times do
+      sb = Microsandbox::Sandbox.get(name).connect(timeout: 5)
+      opener = Thread.new do
+        sb.exec_stream("/bin/sh", ["-c", "echo before; sleep 45"])
+      rescue Microsandbox::SandboxNotRunningError
+        nil
+      end
+      Thread.pass while opener.status == "run"
+      sb.close
+      handle = opener.value
+      handles << handle if handle
+    end
+    expect(handles).not_to be_empty
+    stop_in_another_process(name)
+
+    handles.each do |handle|
+      events = []
+      expect { handle.each { |event| events << event } }
+        .to raise_error(Microsandbox::SandboxNotRunningError)
+      expect(events).to be_empty
+      expect { handle.wait }.to raise_error(Microsandbox::SandboxNotRunningError)
+    end
+  end
+
   it "never lets a pinned or closed object adopt the run a restarting modify would start" do
     name = boot
     handle = Microsandbox::Sandbox.get(name)

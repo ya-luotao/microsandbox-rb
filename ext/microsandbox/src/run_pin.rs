@@ -3,45 +3,43 @@
 //!
 //! The core never starts or follows a later run for a pinned sandbox: guest
 //! operations that *begin* after the run ended fail with `SandboxNotRunning`.
-//! Two gaps remain for work already open when another process stops the
-//! sandbox, and this module closes both for pinned sandboxes:
+//! Work already open when another process drains or stops the sandbox needs
+//! more, and this module supplies it for pinned sandboxes:
 //!
-//! - **Queued data.** Chunks and events the guest sent before the stop stay
-//!   queued in the agent client (its per-stream queues are bounded, so the
-//!   reader may not even have seen the connection close yet). A stream item is
-//!   handed to Ruby only if the opening run was confirmed running in the
-//!   catalog within the last [`FRESH`]; otherwise it is confirmed again first,
-//!   at once if the run's connection has closed. Once the run is found gone
-//!   the handle reports `SandboxNotRunning` for good (sticky), so a later
-//!   `close` or write reports the same.
-//! - **Transport errors.** An operation in flight fails with whatever the
+//! - **Every item is confirmed.** Chunks and events the guest sent before a
+//!   drain or stop stay queued in the agent client (its per-stream queues are
+//!   bounded, so its reader may not even have seen the connection close).
+//!   Each stream item is handed to Ruby only after the opening run is
+//!   confirmed running ([`RunPin::confirm`]: two indexed catalog reads and a
+//!   process probe, no time-based reuse). A failed confirmation is an error,
+//!   never a pass.
+//! - **Every send is confirmed.** Writes, stdin, close and exec control
+//!   (`signal`, `kill`, `resize`) confirm the run before sending.
+//! - **Connection-loss errors.** An operation in flight fails with whatever the
 //!   dropped connection reports ("agent client error: client closed", "exec
-//!   session ended without exit event", ...). Those connection-loss errors
-//!   become `SandboxNotRunning` when the run is confirmed gone. Definite
-//!   results (an exec timeout, a guest-reported filesystem error, an exit
-//!   status) are never rewritten.
+//!   session ended without exit event", a filesystem stream closed early).
+//!   Those become `SandboxNotRunning` when the run is confirmed gone. Definite
+//!   results (an exec timeout, a spawn failure, a guest-reported filesystem
+//!   error, an exit status) are never rewritten.
 //!
-//! The run is identified by the core's `RunWatch`, taken when the operation
-//! opens. It holds neither the agent connection nor the run, so closing the
-//! sandbox object (which releases its connection) is not mistaken for a
-//! stopped VM, and a leftover handle never keeps a run alive.
+//! Once a handle finds its run gone it reports the same `SandboxNotRunning`
+//! for every later call (sticky). The run is identified by the core's
+//! `RunWatch`, taken *before* the operation opens and handed to the handle it
+//! returns, so a concurrent `close` of the sandbox object cannot strip a handle
+//! of its checks. The watch holds neither the agent connection nor the run.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use microsandbox::sandbox::RunWatch;
 use microsandbox::{AgentClientError, MicrosandboxError, MicrosandboxResult};
 
-/// How long a catalog confirmation that the run is running covers stream items.
-/// One confirmation costs a few hundred microseconds; a chatty exec delivers
-/// thousands of events a second.
-pub const FRESH: Duration = Duration::from_millis(50);
-
 /// Filesystem errors the core raises when the agent connection went away under
-/// a stream (as opposed to a guest-reported failure, which is definite).
+/// an operation (as opposed to a guest-reported failure, which is definite).
 const FS_CONNECTION_LOST: &[&str] = &[
+    "channel closed before response",
     "filesystem read stream closed before terminal response",
     "filesystem stream client closed",
+    "filesystem stream closed before bulk acceptance",
     "filesystem write stream failed or closed",
 ];
 
@@ -49,73 +47,64 @@ const FS_CONNECTION_LOST: &[&str] = &[
 pub struct RunPin {
     /// `None` for an unpinned sandbox: every method is then a pass-through.
     watch: Option<RunWatch>,
-    state: Mutex<PinState>,
-}
-
-#[derive(Default)]
-struct PinState {
-    confirmed_at: Option<Instant>,
     /// Set once the run is found gone; every later check reports it.
-    ended: Option<String>,
+    ended: Mutex<Option<String>>,
 }
 
 impl RunPin {
-    /// Taken when an operation, stream or exec handle opens on `sandbox`.
+    /// Taken before an operation, stream or exec handle opens on `sandbox`.
+    /// A pinned sandbox that holds no run (closed) gets no watch; its
+    /// operation then fails in the core with `SandboxNotRunning`.
     pub fn of(sandbox: &microsandbox::Sandbox) -> Self {
         Self {
             watch: sandbox
                 .is_run_pinned()
                 .then(|| sandbox.watch_run().ok())
                 .flatten(),
-            state: Mutex::default(),
+            ended: Mutex::default(),
         }
-    }
-
-    fn state(&self) -> std::sync::MutexGuard<'_, PinState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The sticky error, if the run was already found gone. No I/O.
     pub fn ended(&self) -> Option<MicrosandboxError> {
-        self.state()
-            .ended
+        self.ended
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
             .map(MicrosandboxError::SandboxNotRunning)
     }
 
     fn end(&self, message: String) -> MicrosandboxError {
-        self.state().ended = Some(message.clone());
+        *self.ended.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
         MicrosandboxError::SandboxNotRunning(message)
     }
 
-    /// Before handing one stream item to Ruby: `Err(SandboxNotRunning)` if the
-    /// opening run is gone. A catalog error leaves the item deliverable (the
-    /// run cannot be shown to have ended).
-    pub async fn confirm_item(&self) -> MicrosandboxResult<()> {
+    /// Before handing out one stream item, or before sending on a stream or
+    /// exec handle: `Err(SandboxNotRunning)` once the opening run is gone, and
+    /// the catalog's own error if it cannot be read.
+    pub async fn confirm(&self) -> MicrosandboxResult<()> {
         let Some(watch) = &self.watch else {
             return Ok(());
         };
         if let Some(error) = self.ended() {
             return Err(error);
         }
-        let fresh = self
-            .state()
-            .confirmed_at
-            .is_some_and(|at| at.elapsed() < FRESH);
-        if fresh && watch.connection_open() {
-            return Ok(());
+        if watch.is_running().await? {
+            Ok(())
+        } else {
+            Err(self.end(format!("'{}' is no longer running", watch.name())))
         }
-        match watch.is_running().await {
-            Ok(true) => {
-                self.state().confirmed_at = Some(Instant::now());
-                Ok(())
-            }
-            Ok(false) => Err(self.end(format!(
-                "'{}' stopped while the stream was open",
-                watch.name()
-            ))),
-            Err(_) => Ok(()),
-        }
+    }
+
+    /// Send on a stream or exec handle: confirm the run first, then run
+    /// `operation` (futures do nothing until awaited) and map its result with
+    /// [`check`](Self::check).
+    pub async fn send<T>(
+        &self,
+        operation: impl std::future::Future<Output = MicrosandboxResult<T>>,
+    ) -> MicrosandboxResult<T> {
+        self.confirm().await?;
+        self.check(operation.await).await
     }
 
     /// Pass `result` through, except that a connection-loss failure on a pinned
@@ -147,22 +136,23 @@ impl RunPin {
     /// For a stream that ended without its terminal event: `SandboxNotRunning`
     /// when the pinned run is gone, `None` otherwise (the caller keeps its
     /// normal end-of-stream behaviour).
-    pub async fn ended_early(&self) -> Option<MicrosandboxError> {
-        let watch = self.watch.as_ref()?;
+    pub async fn ended_early(&self) -> MicrosandboxResult<Option<MicrosandboxError>> {
+        let Some(watch) = &self.watch else {
+            return Ok(None);
+        };
         if let Some(error) = self.ended() {
-            return Some(error);
+            return Ok(Some(error));
         }
-        match watch.is_running().await {
-            Ok(false) => Some(self.end(format!(
+        Ok((!watch.is_running().await?).then(|| {
+            self.end(format!(
                 "'{}' stopped while the stream was open",
                 watch.name()
-            ))),
-            _ => None,
-        }
+            ))
+        }))
     }
 }
 
-/// Errors that mean "the connection to the guest went away", which a stopped
+/// Errors that mean "the connection to the guest went away", which an ended
 /// run explains. Everything else is a definite result.
 fn connection_lost(error: &MicrosandboxError) -> bool {
     use MicrosandboxError::*;

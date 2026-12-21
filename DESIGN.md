@@ -374,12 +374,13 @@ takes the core's `RunWatch` for the run. The watch holds neither the agent
 connection nor the run, so `Sandbox#close` is not mistaken for a stop and a
 leftover handle keeps nothing alive.
 
-- **Queued data.** The agent client queues frames per stream (bounded, so its
-  reader may not even have seen the connection close). A stream chunk or exec
-  output event is handed over only if the run was confirmed running in the
-  catalog within the last 50 ms, re-checked at once when the run's connection
-  has closed. One check costs about 0.4 ms; checking every exec event would
-  make a chatty command several times slower.
+- **Queued data and sends.** The agent client queues frames per stream
+  (bounded, so its reader may not even have seen the connection close). Each
+  stream chunk and exec output event is handed over only after the run is
+  confirmed running, and writes, stdin, close and exec control confirm it
+  before sending. The check (`RunWatch::is_running`) is two indexed catalog
+  reads and a process liveness probe, without the reconcile a full lookup
+  does. A catalog error is raised, never treated as a pass.
 - **Connection-loss errors.** An operation in flight fails with what the
   dropped transport reports ("agent client error: client closed", "exec
   session ended without exit event", a filesystem stream closed early). Only

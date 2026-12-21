@@ -44,8 +44,8 @@ impl FsReadStreamHandle {
     }
 
     /// Next chunk of bytes (ASCII-8BIT), or nil at end of stream. On a pinned
-    /// sandbox a chunk is handed over only while its run is confirmed running,
-    /// including chunks queued before the run ended.
+    /// sandbox each chunk is handed over only after its run is confirmed
+    /// running, including chunks queued before the run ended.
     fn recv(&self) -> Result<Option<RString>, Error> {
         let parts = self.inner.get()?;
         let stream = Arc::clone(&parts.stream);
@@ -56,7 +56,7 @@ impl FsReadStreamHandle {
             }
             let chunk = pin.check(stream.lock().await.recv().await).await?;
             if chunk.is_some() {
-                pin.confirm_item().await?;
+                pin.confirm().await?;
             }
             Ok(chunk)
         })?
@@ -99,10 +99,7 @@ impl FsWriteSinkHandle {
         let result = block_on(async move {
             let guard = sink.lock().await;
             let sink = guard.as_ref()?;
-            if let Some(error) = pin.ended() {
-                return Some(Err(error));
-            }
-            Some(pin.check(sink.write(&bytes).await).await)
+            Some(pin.send(sink.write(&bytes)).await)
         })?;
         match result {
             Some(r) => r.map_err(error::to_ruby),
@@ -121,14 +118,12 @@ impl FsWriteSinkHandle {
         // sending its EOF (the guest file is left unfinished, and the handle
         // can no longer close it).
         block_on(async move {
-            let taken = sink.lock().await.take();
-            match (taken, pin.ended()) {
-                // The run is gone: nothing can finish the file. Drop the sink
-                // and report the same error the failed write did.
-                (Some(_), Some(ended)) => Err(ended),
-                (Some(sink), None) => pin.check(sink.close().await).await,
-                (None, _) => Ok(()),
-            }
+            let Some(sink) = sink.lock().await.take() else {
+                return Ok(());
+            };
+            // The run is gone: nothing can finish the file. Drop the sink and
+            // report it, as a failed write did.
+            pin.send(sink.close()).await
         })?
         .map_err(error::to_ruby)
     }
