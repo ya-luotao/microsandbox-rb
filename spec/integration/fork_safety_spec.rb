@@ -11,6 +11,13 @@ require "rbconfig"
 # The probe runs in a process of its own (spec/support/fork_sandbox_probe.rb).
 RSpec.describe "fork safety with a live sandbox", :integration do
   it "refuses the inherited handle in the child and leaves the parent's sandbox running" do
+    # Runtime v0.8.6+ collects msb children through a per-process reaper
+    # thread; on macOS a forked child that creates a sandbox signals the
+    # parent's libdispatch semaphore and dies with SIGTRAP. `pending` makes
+    # this example fail once upstream fixes it. docs/runtime.md, "Known issues".
+    if RbConfig::CONFIG["host_os"].include?("darwin")
+      pending "runtime v0.8.7: a forked child crashes in msb-reaper when its parent had started a sandbox (macOS)"
+    end
     name = unique_sandbox_name("rb-fork")
     script = File.expand_path("../support/fork_sandbox_probe.rb", __dir__)
     lib = File.expand_path("../../lib", __dir__)

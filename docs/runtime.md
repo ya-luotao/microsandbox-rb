@@ -114,7 +114,7 @@ info = Microsandbox.runtime_info   # => #<Microsandbox::RuntimeInfo origin=home 
 info.origin                        # => :home (:environment, :sdk_package, :configuration, :installed)
 info.msb_path                      # => "/Users/you/.microsandbox/bin/msb"
 info.libkrunfw_path                # => "/Users/you/.microsandbox/lib/libkrunfw.5.dylib"
-info.version                       # => "0.8.5" (nil for an unversioned executable)
+info.version                       # => "0.8.7" (nil for an unversioned executable)
 info.matches_sdk?                  # => true
 
 Microsandbox.installed?            # => true/false (any complete pair, any version)
@@ -193,7 +193,9 @@ was used — the environment and config file as the child sees them at that
 call. Everything addressed by name works in the child from then on:
 `Sandbox.create`/`get`/`list`/`start`, `Volume`, `Image`, `Snapshot` — except
 that on macOS a forked child must not do anything that builds a network
-client (see [macOS](#macos-no-network-clients-in-a-forked-child) below).
+client (see [macOS](#macos-no-network-clients-in-a-forked-child) below), and,
+at runtime `v0.8.7`, must not start a sandbox if the parent had started one
+(see [Known issues](#known-issues-at-the-pinned-runtime)).
 
 If the parent's choice cannot be made again in the child (say the child's
 environment now selects the cloud backend without credentials), SDK calls
@@ -288,7 +290,10 @@ settings through them. In a forked child on macOS, do not:
 
 It makes no difference whether the parent used the SDK, and
 `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` does not help. Local work is
-unaffected, including `Sandbox.create` with an image that is already cached.
+unaffected, including `Sandbox.create` with an image that is already cached,
+apart from the runtime `v0.8.7` issue under
+[Known issues](#known-issues-at-the-pinned-runtime): a child cannot start a
+sandbox once its parent has started one.
 On Linux the cloud backend works in a forked child.
 
 Do that work in a process that was not forked: in the parent before it forks
@@ -315,26 +320,34 @@ export MSB_HOME="$HOME/.microsandbox-rb"
 
 ## Known issues at the pinned runtime
 
-Open upstream at runtime `v0.7.14`. See [SECURITY.md](../SECURITY.md) for the
-security advisories.
+Open at runtime `v0.8.7`. See [SECURITY.md](../SECURITY.md) for the security
+advisories.
 
+- **macOS: a forked child crashes when it starts a sandbox after its parent
+  started one** (new in runtime `v0.8.6`). The runtime collects `msb`
+  processes through one `msb-reaper` thread per process, started with the
+  first sandbox. A forked child inherits the thread's channel but not the
+  thread, and a `Sandbox.create` in the child signals a libdispatch semaphore
+  that belonged to the parent: the child dies with `SIGTRAP`, which cannot be
+  rescued. The parent and its sandboxes are unaffected, and so is a child
+  whose parent has only listed sandboxes or read `Microsandbox.runtime_info`.
+  Gem `0.20.0` (runtime `v0.8.5`) does not have the problem. On Linux the
+  runtime collects children through pidfds and a forked child creates
+  sandboxes normally. Until upstream fixes it, on macOS create sandboxes only
+  in processes whose parent had not started one before the fork: fork before
+  the first sandbox, or use `Process.spawn` (or `fork` followed by `exec`).
 - **A fresh runtime home cannot create a sandbox from a directory or disk
-  image** ([superradcompany/microsandbox#2041](https://github.com/superradcompany/microsandbox/issues/2041)).
-  Runtime v0.7.14 creates `<home>/sandboxes/<name>` without creating
-  `<home>/sandboxes` first, except on the OCI-image path, so on a home where
-  no install ever ran (the runtime came from `MSB_PATH` or the binaries gem)
-  such a create failed with `No such file or directory`. **Worked around in
-  the SDK:** before every local `create` / `connect_or_create` /
-  `create_with_progress` / `restore` it creates `<home>/sandboxes` (with the
-  mode the OCI path gives it), once a runtime resolves — so a create that is
-  about to fail with `RuntimeNotInstalledError` still writes nothing.
-- **Linux: a detached sandbox leaves a zombie VM process**
-  ([superradcompany/microsandbox#1950](https://github.com/superradcompany/microsandbox/issues/1950)).
-  After a sandbox started with `detached: true` (or `#detach`ed, or restored
-  without a block) stops, its VM child stays `<defunct>` in the SDK process
-  until that process exits. macOS reaps it. A long-running process that
-  creates many detached sandboxes accumulates them; prefer attached
-  sandboxes there.
+  image**
+  ([superradcompany/microsandbox#2041](https://github.com/superradcompany/microsandbox/issues/2041),
+  open since runtime `v0.7.14`). The runtime creates `<home>/sandboxes/<name>`
+  without creating `<home>/sandboxes` first, except on the OCI-image path, so
+  on a home where no install ever ran (the runtime came from `MSB_PATH` or the
+  binaries gem) such a create failed with `No such file or directory`.
+  **Worked around in the SDK:** before every local `create` /
+  `connect_or_create` / `create_with_progress` / `restore` it creates
+  `<home>/sandboxes` (with the mode the OCI path gives it), once a runtime
+  resolves — so a create that is about to fail with `RuntimeNotInstalledError`
+  still writes nothing.
 
 ## Environment variables
 
