@@ -130,8 +130,13 @@ where
     }
 }
 
+/// The pin of `sandbox` for one operation (see `run_pin.rs`).
+fn run_pin(sandbox: &microsandbox::Sandbox) -> Result<RunPin, Error> {
+    RunPin::of(sandbox).map_err(error::to_ruby)
+}
+
 /// Run one guest operation with the GVL released. `pin` is the sandbox's,
-/// taken *before* the operation opens (`RunPin::of`): on a pinned sandbox a
+/// taken *before* the operation opens (`run_pin`): on a pinned sandbox a
 /// connection-loss failure after its run ended is reported as
 /// `SandboxNotRunningError` (see `run_pin.rs`); otherwise errors map as usual.
 /// A stream or exec handle the operation returns gets this same pin, so a
@@ -766,7 +771,7 @@ impl Sandbox {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(args, opts)?;
         let output = guest(
-            &RunPin::of(inner),
+            &run_pin(inner)?,
             inner.exec_with(cmd, move |b| parsed.apply(b)),
         )?;
         exec_output_to_hash(output)
@@ -777,7 +782,7 @@ impl Sandbox {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
         let output = guest(
-            &RunPin::of(inner),
+            &run_pin(inner)?,
             inner.shell_with(script, move |b| parsed.apply(b)),
         )?;
         exec_output_to_hash(output)
@@ -792,7 +797,7 @@ impl Sandbox {
     ) -> Result<ExecHandle, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(args, opts)?;
-        let pin = RunPin::of(inner);
+        let pin = run_pin(inner)?;
         let handle = guest(&pin, inner.exec_stream_with(cmd, move |b| parsed.apply(b)))?;
         Ok(ExecHandle::from_core(handle, pin))
     }
@@ -806,7 +811,7 @@ impl Sandbox {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
         let output = guest(
-            &RunPin::of(inner),
+            &run_pin(inner)?,
             inner.exec_default_with(move |b| parsed.apply(b)),
         )?;
         exec_output_to_hash(output)
@@ -816,7 +821,7 @@ impl Sandbox {
     fn exec_default_stream(&self, opts: RHash) -> Result<ExecHandle, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
-        let pin = RunPin::of(inner);
+        let pin = run_pin(inner)?;
         let handle = guest(
             &pin,
             inner.exec_default_stream_with(move |b| parsed.apply(b)),
@@ -828,7 +833,7 @@ impl Sandbox {
     fn shell_stream(&self, script: String, opts: RHash) -> Result<ExecHandle, Error> {
         let inner = self.inner.get()?;
         let parsed = ExecOpts::parse(Vec::new(), opts)?;
-        let pin = RunPin::of(inner);
+        let pin = run_pin(inner)?;
         let handle = guest(
             &pin,
             inner.shell_stream_with(script, move |b| parsed.apply(b)),
@@ -1093,14 +1098,14 @@ impl Sandbox {
     fn fs_read(&self, path: String) -> Result<RString, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let bytes = guest(&RunPin::of(inner), fs.read(&path))?;
+        let bytes = guest(&run_pin(inner)?, fs.read(&path))?;
         Ok(ruby().str_from_slice(bytes.as_ref()))
     }
 
     fn fs_read_text(&self, path: String) -> Result<String, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.read_to_string(&path))
+        guest(&run_pin(inner)?, fs.read_to_string(&path))
     }
 
     fn fs_write(&self, path: String, data: RString) -> Result<(), Error> {
@@ -1109,79 +1114,76 @@ impl Sandbox {
         // could be moved/freed by GC.compact once block_on releases it.
         let bytes = unsafe { data.as_slice() }.to_vec();
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.write(&path, &bytes))
+        guest(&run_pin(inner)?, fs.write(&path, &bytes))
     }
 
     fn fs_list(&self, path: String) -> Result<RArray, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let entries = guest(&RunPin::of(inner), fs.list(&path))?;
+        let entries = guest(&run_pin(inner)?, fs.list(&path))?;
         rhash_array(entries.iter().map(fs_entry_to_hash))
     }
 
     fn fs_mkdir(&self, path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.mkdir(&path))
+        guest(&run_pin(inner)?, fs.mkdir(&path))
     }
 
     fn fs_remove(&self, path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.remove(&path))
+        guest(&run_pin(inner)?, fs.remove(&path))
     }
 
     fn fs_remove_dir(&self, path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.remove_dir(&path))
+        guest(&run_pin(inner)?, fs.remove_dir(&path))
     }
 
     fn fs_copy(&self, src: String, dst: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.copy(&src, &dst))
+        guest(&run_pin(inner)?, fs.copy(&src, &dst))
     }
 
     fn fs_rename(&self, src: String, dst: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.rename(&src, &dst))
+        guest(&run_pin(inner)?, fs.rename(&src, &dst))
     }
 
     fn fs_exists(&self, path: String) -> Result<bool, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.exists(&path))
+        guest(&run_pin(inner)?, fs.exists(&path))
     }
 
     fn fs_stat(&self, path: String) -> Result<RHash, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let meta = guest(&RunPin::of(inner), fs.stat(&path))?;
+        let meta = guest(&run_pin(inner)?, fs.stat(&path))?;
         Ok(fs_metadata_to_hash(&meta))
     }
 
     fn fs_copy_from_host(&self, host_path: String, guest_path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(
-            &RunPin::of(inner),
-            fs.copy_from_host(&host_path, &guest_path),
-        )
+        guest(&run_pin(inner)?, fs.copy_from_host(&host_path, &guest_path))
     }
 
     fn fs_copy_to_host(&self, guest_path: String, host_path: String) -> Result<(), Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        guest(&RunPin::of(inner), fs.copy_to_host(&guest_path, &host_path))
+        guest(&run_pin(inner)?, fs.copy_to_host(&guest_path, &host_path))
     }
 
     /// Open a streaming reader over a guest file (for files too large to buffer).
     fn fs_read_stream(&self, path: String) -> Result<crate::fs_stream::FsReadStreamHandle, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let pin = RunPin::of(inner);
+        let pin = run_pin(inner)?;
         let stream = guest(&pin, fs.read_stream(&path))?;
         Ok(crate::fs_stream::FsReadStreamHandle::new(stream, pin))
     }
@@ -1190,7 +1192,7 @@ impl Sandbox {
     fn fs_write_stream(&self, path: String) -> Result<crate::fs_stream::FsWriteSinkHandle, Error> {
         let inner = self.inner.get()?;
         let fs = inner.fs();
-        let pin = RunPin::of(inner);
+        let pin = run_pin(inner)?;
         let sink = guest(&pin, fs.write_stream(&path))?;
         Ok(crate::fs_stream::FsWriteSinkHandle::new(sink, pin))
     }
@@ -1270,7 +1272,7 @@ impl Sandbox {
         let inner = self.inner.get()?;
         let parsed = AttachOpts::parse(args, opts)?;
         guest(
-            &RunPin::of(inner),
+            &run_pin(inner)?,
             inner.attach_with(cmd, move |b| parsed.apply(b)),
         )
     }
@@ -1278,7 +1280,7 @@ impl Sandbox {
     /// Attach an interactive terminal running the sandbox's default shell.
     fn attach_shell(&self) -> Result<i32, Error> {
         let inner = self.inner.get()?;
-        guest(&RunPin::of(inner), inner.attach_shell())
+        guest(&run_pin(inner)?, inner.attach_shell())
     }
 
     /// Attach an interactive terminal to the image's resolved OCI ENTRYPOINT
@@ -1288,7 +1290,7 @@ impl Sandbox {
         let inner = self.inner.get()?;
         let parsed = AttachOpts::parse(Vec::new(), opts)?;
         guest(
-            &RunPin::of(inner),
+            &run_pin(inner)?,
             inner.attach_default_with(move |b| parsed.apply(b)),
         )
     }

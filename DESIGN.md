@@ -521,7 +521,8 @@ git. The override must never be committed — it would break container builds.
 A core patch is a fix the gem needs before upstream releases it. Patches live
 on the gem's fork, [ya-luotao/microsandbox](https://github.com/ya-luotao/microsandbox):
 a branch `rb/<RUNTIME_VERSION>` starts at the upstream release tag and carries
-one commit per patch, tagged `<RUNTIME_VERSION>-rb.<n>`, and the three core git
+one commit per patch (a fix to a published patch is a further commit: the
+branch is only ever fast-forwarded), tagged `<RUNTIME_VERSION>-rb.<n>`, and the three core git
 dependencies pin that tag (`spec/unit/version_spec.rb` accepts either form,
 never a mix). Only SDK crates compiled into the extension change. `msb`,
 `libkrunfw` and the guest agent stay the upstream release binaries (the
@@ -532,7 +533,8 @@ launch contract still accepts exactly the upstream `msb`. Each patch is meant
 to go upstream. Adopting a new upstream release moves the patches upstream
 has not shipped onto the new tag, or drops the fork when none are left.
 
-Carried at `v0.8.7-rb.2` (`rb.1` carried the first patch only):
+Carried at `v0.8.7-rb.3` (`rb.1` carried the first patch only; `rb.2` had
+patch 2 without its follow-up fix):
 
 1. **A forked child starts its own `msb` reaper thread**
    (`sdk/rust/lib/runtime/child_reaper.rs`; see [Fork safety](#fork-safety)).
@@ -550,7 +552,10 @@ Carried at `v0.8.7-rb.2` (`rb.1` carried the first patch only):
    Pinned by `spec/fake_runtime/fork_launch_spec.rb` (which fails against the
    unpatched core on macOS) and `spec/integration/fork_safety_spec.rb`. Drop
    it once an upstream release fixes this.
-2. **A sandbox can be pinned to its run** (`sdk/rust/lib/sandbox/readiness.rs`,
+2. **A sandbox can be pinned to its run** (two commits: the second refuses
+   remote receivers before reading their session, registers the fork handler
+   before the observer table is used, and has a run judged by its endpoints
+   checked against the catalog again; `sdk/rust/lib/sandbox/readiness.rs`,
    `state.rs`, `context/local/sandbox/mod.rs`, one guard in
    `sandbox/modify/local.rs`; see [Error mapping](#error-mapping) and
    docs/lifecycle.md "Connecting without starting"). Upstream starts a

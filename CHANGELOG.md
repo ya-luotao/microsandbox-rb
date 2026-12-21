@@ -11,7 +11,7 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 ## [0.22.0]
 
 Strict connections that never start a stopped sandbox (runtime `v0.8.7`, core
-`v0.8.7-rb.2`: `rb.1` plus the run pin below; `msb`, `libkrunfw` and the
+`v0.8.7-rb.3`: `rb.1` plus the run pin below; `msb`, `libkrunfw` and the
 guest agent are unchanged, so both gems must be `0.22.0` and `msb` stays
 `0.8.7`). Existing calls keep their behaviour: `connect_or_start`,
 `connect_or_create` and unpinned `Sandbox` objects still start a stopped
@@ -46,15 +46,16 @@ sandbox on their next guest operation.
 - **`Sandbox#run_pinned?`** and **`Sandbox#holds_running_run?`**: whether the
   object is pinned, and whether its run is still the sandbox's running run
   (read-only; starts and connects nothing).
-- **`Sandbox#close`** releases the object's agent connection at once instead
-  of at garbage collection, and pins it. Each sandbox's agent relay accepts
+- **`Sandbox#close`** closes the object's agent connection at once instead
+  of at garbage collection (the relay frees the slot as soon as it sees the
+  connection go), and pins it. Each sandbox's agent relay accepts
   at most 128 client connections, and a graceful stop needs a free one: with
   all of them held, `stop` from any process fails ("handshake: early eof").
   `close` raises `SandboxStillRunningError` on an object that owns the
   sandbox's lifecycle while its run has not ended; stop or `detach` it first.
 - Local sandboxes only: on a remote (cloud) sandbox `connect`, `pin_run`,
   `holds_running_run?` and `close` raise `UnsupportedError`.
-- **The core comes from the gem's fork at `v0.8.7-rb.2`**: `rb.1` (the
+- **The core comes from the gem's fork at `v0.8.7-rb.3`**: `rb.1` (the
   forked-child reaper fix) plus one more patch that adds the core's
   `Sandbox::pin_run`, `is_run_pinned`, `holds_running_run`, `watch_run`
   (`RunWatch`) and `close`, proposed upstream. See DESIGN.md "Core patches".

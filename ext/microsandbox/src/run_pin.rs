@@ -54,15 +54,23 @@ pub struct RunPin {
 impl RunPin {
     /// Taken before an operation, stream or exec handle opens on `sandbox`.
     /// A pinned sandbox that holds no run (closed) gets no watch; its
-    /// operation then fails in the core with `SandboxNotRunning`.
-    pub fn of(sandbox: &microsandbox::Sandbox) -> Self {
-        Self {
-            watch: sandbox
-                .is_run_pinned()
-                .then(|| sandbox.watch_run().ok())
-                .flatten(),
+    /// operation then fails in the core with `SandboxNotRunning`. Any other
+    /// failure to watch a pinned run is the caller's error: a pinned sandbox
+    /// never goes on unchecked.
+    pub fn of(sandbox: &microsandbox::Sandbox) -> MicrosandboxResult<Self> {
+        let watch = if sandbox.is_run_pinned() {
+            match sandbox.watch_run() {
+                Ok(watch) => Some(watch),
+                Err(MicrosandboxError::SandboxNotRunning(_)) => None,
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        Ok(Self {
+            watch,
             ended: Mutex::default(),
-        }
+        })
     }
 
     /// The sticky error, if the run was already found gone. No I/O.
