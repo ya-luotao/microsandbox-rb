@@ -175,6 +175,83 @@ ran cannot be taken down by the teardown either. `Sandbox#owns_lifecycle?`
 reports which case you are in; `Sandbox#detach` hands the VM off so it
 outlives the block.
 
+## Connecting without starting
+
+A live `Sandbox` keeps the sandbox running for you: if another process stops
+it, the next `exec`, `shell` or `fs` call on that object boots it again (same
+`id`, a new VM owned by your process). `connect_or_start` and
+`connect_or_create` start a stopped sandbox on purpose. When the sandbox's
+owner decides when it runs and you only use it while it does, connect
+strictly instead (0.22.0):
+
+```ruby
+h = Microsandbox::Sandbox.get("box")
+sb = h.connect             # SandboxNotRunningError if it is not running;
+                           # never starts it. timeout: bounds the handshake.
+sb.shell("make test")
+# Another process stops "box":
+sb.shell("make test")      # SandboxNotRunningError; "box" stays stopped
+sb.close                   # free the relay connection now, not at GC
+```
+
+`SandboxHandle#connect` returns a sandbox pinned to the run it connected to.
+From then on, guest operations (`exec`, `shell`, `fs`, `ping`, `touch`,
+`attach`, `ssh`) never start the sandbox and never follow a later run. Once
+that run is stopped, crashed, draining or restarted by anyone, they raise
+`Microsandbox::SandboxNotRunningError`. To use the sandbox again, look it up
+and connect again. A same-name replacement raises
+`Microsandbox::SandboxReplacedError`, as everywhere else.
+
+Streams and exec handles opened from it stop at the run's end too. Each
+`read_stream` chunk and exec output event is handed over only after the run is
+confirmed running (two catalog reads and a poll of the runtime process's exit,
+which a reused PID cannot fool). Data that was
+already queued when the run began draining or stopped is therefore not
+delivered after that: the next chunk or event raises `SandboxNotRunningError`,
+and so does every later call on that handle. A `write_stream` write or close,
+stdin, and `ExecHandle#signal`/`#kill`/`#resize` confirm the run before they
+send. `ExecHandle#wait`/`#collect` and an exec stream that ends without an exit
+event raise it when the connection drops under them. If the catalog cannot be
+read, the call raises that error rather than going ahead. Results that were
+already complete are returned as they are: an exit status, an exec timeout
+(`ExecTimeoutError`), a guest-reported filesystem error. Each check takes
+tens of microseconds. That shows on chatty streams and not on large reads: on
+macOS, an exec printing 200,000 lines (about 700 output events) took 188 ms
+pinned and 151 ms unpinned, and a 64 MiB `read_stream` took 22 ms either way.
+
+The pinned object never adopts another run. A `modify` through it that would
+restart the sandbox raises `Microsandbox::UnsupportedError` before changing
+anything; apply it through `Sandbox.get(name)` instead. Strict connections are
+local-only: on a remote (cloud) sandbox, `connect`, `pin_run`,
+`holds_running_run?` and `close` raise `UnsupportedError`, because the gem
+cannot verify which run a remote sandbox is on.
+
+The process that creates a sandbox can pin its own object the same way,
+without a second connection:
+
+```ruby
+sb = Microsandbox::Sandbox.create("box", image: "public.ecr.aws/docker/library/alpine:latest").pin_run
+```
+
+`Sandbox#pin_run` cannot be undone. If a start of the sandbox is in progress
+on that object (an unpinned object's guest operation booting it), `pin_run`
+waits for it and pins the run it started. Explicit lifecycle calls on the
+object (`stop`, `kill`, `restart`, ...) keep their meaning. `Sandbox#run_pinned?`
+reports the pin, and `Sandbox#holds_running_run?` checks, without starting or
+connecting anything, whether the object's run is still the running one.
+
+Each sandbox's agent relay accepts at most 128 client connections, and every
+connected `Sandbox` holds one until it is garbage-collected. `Sandbox#close`
+closes it at once (after the streams and exec handles opened from it are
+done; the relay frees the slot as soon as it sees the connection go) and pins
+the object, so later guest operations raise
+`SandboxNotRunningError` rather than reconnecting. `close` refuses an object
+that owns the sandbox's lifecycle (`owns_lifecycle?`) while its run has not
+ended, since dropping that owner stops the sandbox: stop it or `detach` it
+first. A graceful stop also needs a free relay connection: with all 128 held,
+`stop` fails from every process ("handshake: early eof"), so close the
+connections you no longer use.
+
 ## Restoring from a snapshot
 
 `Sandbox.restore(snapshot, name:)` boots a new sandbox from a snapshot (it

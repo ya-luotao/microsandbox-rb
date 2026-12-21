@@ -14,6 +14,7 @@ use magnus::{method, prelude::*, Error, RHash, RModule, RString, Ruby};
 use tokio::sync::Mutex;
 
 use crate::error;
+use crate::run_pin::RunPin;
 use crate::runtime::{block_on, ruby, ForkGuarded};
 
 #[magnus::wrap(class = "Microsandbox::Native::ExecHandle", free_immediately, size)]
@@ -33,6 +34,9 @@ struct ExecParts {
 struct ExecLifetime {
     control: microsandbox::ExecControl,
     terminal: AtomicBool,
+    /// The opening sandbox's run, if it was pinned (see `run_pin.rs`).
+    /// Shared by the reader and the stdin sink.
+    pin: RunPin,
 }
 
 impl ExecLifetime {
@@ -61,7 +65,8 @@ impl Drop for ExecLifetime {
 
 impl ExecHandle {
     /// Wrap a freshly-opened core handle, lifting out its id and stdin sink.
-    pub fn from_core(mut handle: microsandbox::ExecHandle) -> Self {
+    /// `pin` is the opening sandbox's (see `run_pin.rs`).
+    pub fn from_core(mut handle: microsandbox::ExecHandle, pin: RunPin) -> Self {
         let id = handle.id();
         let control = handle.control();
         let stdin = handle.take_stdin().map(Arc::new);
@@ -73,6 +78,7 @@ impl ExecHandle {
                     lifetime: Arc::new(ExecLifetime {
                         control,
                         terminal: AtomicBool::new(false),
+                        pin,
                     }),
                     stdin: std::sync::Mutex::new(stdin),
                 },
@@ -85,19 +91,37 @@ impl ExecHandle {
         self.id.clone()
     }
 
-    /// Next event as a Hash, or nil when the stream ends.
+    /// Next event as a Hash, or nil when the stream ends. On a pinned
+    /// sandbox, each output event is handed over only after the run is
+    /// confirmed running (including events queued before it ended), and a stream that
+    /// ends without an exit event because the run ended raises
+    /// `SandboxNotRunningError` instead of ending quietly. Exit and spawn
+    /// failure events are definite results and are always delivered.
     fn recv(&self) -> Result<Option<RHash>, Error> {
         let parts = self.inner.get()?;
         let event = block_on(async {
-            let event = parts.handle.lock().await.recv().await;
-            if matches!(
-                event,
-                Some(microsandbox::ExecEvent::Exited { .. } | microsandbox::ExecEvent::Failed(_))
-            ) {
-                parts.lifetime.terminal.store(true, Ordering::Relaxed);
+            let lifetime = &parts.lifetime;
+            if let Some(error) = lifetime.pin.ended() {
+                return Err(error);
             }
-            event
-        })?;
+            let event = parts.handle.lock().await.recv().await;
+            match &event {
+                Some(
+                    microsandbox::ExecEvent::Exited { .. } | microsandbox::ExecEvent::Failed(_),
+                ) => {
+                    lifetime.terminal.store(true, Ordering::Relaxed);
+                }
+                Some(_) => lifetime.pin.confirm().await?,
+                None if lifetime.terminal.load(Ordering::Relaxed) => {}
+                None => {
+                    if let Some(error) = lifetime.pin.ended_early().await? {
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(event)
+        })?
+        .map_err(error::to_ruby)?;
         Ok(event.map(exec_event_to_hash))
     }
 
@@ -106,6 +130,7 @@ impl ExecHandle {
         let parts = self.inner.get()?;
         let status = block_on(async {
             let result = parts.handle.lock().await.wait().await;
+            let result = parts.lifetime.pin.check(result).await;
             parts.lifetime.record_completion(&result);
             result
         })?
@@ -121,6 +146,7 @@ impl ExecHandle {
         let parts = self.inner.get()?;
         let output = block_on(async {
             let result = parts.handle.lock().await.collect().await;
+            let result = parts.lifetime.pin.check(result).await;
             parts.lifetime.record_completion(&result);
             result
         })?
@@ -129,15 +155,18 @@ impl ExecHandle {
     }
 
     fn signal(&self, sig: i32) -> Result<(), Error> {
-        block_on(self.inner.get()?.lifetime.control.signal(sig))?.map_err(error::to_ruby)
+        let lifetime = &self.inner.get()?.lifetime;
+        block_on(lifetime.pin.send(lifetime.control.signal(sig)))?.map_err(error::to_ruby)
     }
 
     fn kill(&self) -> Result<(), Error> {
-        block_on(self.inner.get()?.lifetime.control.kill())?.map_err(error::to_ruby)
+        let lifetime = &self.inner.get()?.lifetime;
+        block_on(lifetime.pin.send(lifetime.control.kill()))?.map_err(error::to_ruby)
     }
 
     fn resize(&self, rows: u16, cols: u16) -> Result<(), Error> {
-        block_on(self.inner.get()?.lifetime.control.resize(rows, cols))?.map_err(error::to_ruby)
+        let lifetime = &self.inner.get()?.lifetime;
+        block_on(lifetime.pin.send(lifetime.control.resize(rows, cols)))?.map_err(error::to_ruby)
     }
 
     /// The stdin sink (only the first call returns it; nil afterwards or if
@@ -150,7 +179,7 @@ impl ExecHandle {
                 "Microsandbox::ExecStdin",
                 ExecSinkParts {
                     sink,
-                    _lifetime: Arc::clone(&parts.lifetime),
+                    lifetime: Arc::clone(&parts.lifetime),
                 },
             ),
         }))
@@ -164,18 +193,20 @@ pub struct ExecSink {
 
 struct ExecSinkParts {
     sink: Arc<microsandbox::sandbox::exec::ExecSink>,
-    _lifetime: Arc<ExecLifetime>,
+    lifetime: Arc<ExecLifetime>,
 }
 
 impl ExecSink {
     fn write(&self, data: RString) -> Result<(), Error> {
         // Copy out while holding the GVL (see sandbox::fs_write for the rationale).
         let bytes = unsafe { data.as_slice() }.to_vec();
-        block_on(self.inner.get()?.sink.write(&bytes))?.map_err(error::to_ruby)
+        let parts = self.inner.get()?;
+        block_on(parts.lifetime.pin.send(parts.sink.write(&bytes)))?.map_err(error::to_ruby)
     }
 
     fn close(&self) -> Result<(), Error> {
-        block_on(self.inner.get()?.sink.close())?.map_err(error::to_ruby)
+        let parts = self.inner.get()?;
+        block_on(parts.lifetime.pin.send(parts.sink.close()))?.map_err(error::to_ruby)
     }
 }
 

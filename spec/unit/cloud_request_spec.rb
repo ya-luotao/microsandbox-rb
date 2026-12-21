@@ -173,6 +173,47 @@ RSpec.describe "create request as serialized by the native layer" do
     end
   end
 
+  # Strict connections are local-only: a remote sandbox's run cannot be
+  # verified. The refusal must not depend on the remote sandbox's state, and
+  # must come before any further request.
+  describe "strict connect on a cloud sandbox" do
+    def cloud_record(status)
+      {id: "original", org_id: "fixture-org", name: "wire-probe", slug: "wire-probe",
+       status: status, ephemeral: false, created_at: "2026-01-01T00:00:00Z"}
+    end
+
+    %w[running starting stopped].each do |status|
+      it "refuses SandboxHandle#connect as unsupported when the sandbox is #{status}" do
+        api = CloudRequestSpec::FakeCloudApi.new(responses: [cloud_record(status)])
+        with_proxy_env_cleared do
+          Microsandbox.with_backend(:cloud, url: api.url, api_key: "test-key") do
+            handle = Microsandbox::Sandbox.get("wire-probe")
+            expect(handle.status).to eq(status.to_sym)
+            expect { handle.connect(timeout: 1) }
+              .to raise_error(Microsandbox::UnsupportedError, /pin_run is not supported/)
+          end
+        end
+      ensure
+        api&.close
+      end
+    end
+
+    it "refuses pin_run, holds_running_run? and close on a cloud Sandbox" do
+      api = CloudRequestSpec::FakeCloudApi.new(responses: [cloud_record("running")])
+      with_proxy_env_cleared do
+        Microsandbox.with_backend(:cloud, url: api.url, api_key: "test-key") do
+          sandbox = Microsandbox::Sandbox.create("wire-probe", image: "alpine")
+          expect { sandbox.pin_run }.to raise_error(Microsandbox::UnsupportedError, /pin_run is not supported/)
+          expect(sandbox.run_pinned?).to be(false)
+          expect { sandbox.holds_running_run? }.to raise_error(Microsandbox::UnsupportedError)
+          expect { sandbox.close }.to raise_error(Microsandbox::UnsupportedError)
+        end
+      end
+    ensure
+      api&.close
+    end
+  end
+
   # Cloud has no deny-response configuration (upstream
   # `reject_dropped_cloud_create_fields`): the local defaults and an explicit
   # opt-out still create, anything else is refused before any HTTP request.

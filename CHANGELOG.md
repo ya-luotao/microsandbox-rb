@@ -8,6 +8,58 @@ wraps, and the README's Versioning section keeps the full gem→runtime map.
 
 ## [Unreleased]
 
+## [0.22.0]
+
+Strict connections that never start a stopped sandbox (runtime `v0.8.7`, core
+`v0.8.7-rb.3`: `rb.1` plus the run pin below; `msb`, `libkrunfw` and the
+guest agent are unchanged, so both gems must be `0.22.0` and `msb` stays
+`0.8.7`). Existing calls keep their behaviour: `connect_or_start`,
+`connect_or_create` and unpinned `Sandbox` objects still start a stopped
+sandbox on their next guest operation.
+
+- **`SandboxHandle#connect(timeout: nil)`** connects to the sandbox only while
+  it is running and never starts it. A stopped, crashed or draining sandbox
+  raises `SandboxNotRunningError`; a same-name replacement raises
+  `SandboxReplacedError`. `timeout:` bounds the agent handshake (10 seconds
+  by default). The returned `Sandbox` is pinned to the run it connected to.
+- **`Sandbox#pin_run`** pins an object to the run it holds and returns it, so
+  the process that boots a sandbox can write `Sandbox.create(...).pin_run`.
+  On a pinned object, guest operations (`exec`, `shell`, `fs`, `ping`,
+  `touch`, `attach`, `ssh`) never start the sandbox and never follow a later
+  run: after the run is stopped, crashed, draining or restarted by anyone,
+  they raise `SandboxNotRunningError`. Before, the first such operation
+  after another process stopped the sandbox booted it again under the
+  caller (same `id`). Streams and exec handles opened from a pinned object
+  stop at the run's end too: each `read_stream` chunk and exec output event
+  is handed over only after the run is confirmed running, so data queued
+  before a drain or stop is not delivered after it. A `write_stream` write
+  or close, stdin, and `ExecHandle#signal`/`#kill`/`#resize` confirm the run
+  before sending. `ExecHandle#wait`/`#collect` and an exec stream that ends
+  without an exit event raise `SandboxNotRunningError` when the connection
+  drops because the run ended.
+  Complete results (an exit status, `ExecTimeoutError`, a guest-reported
+  filesystem error) are returned as they are. A pinned object never adopts
+  another run: a `modify` through it that would restart the sandbox raises
+  `UnsupportedError` before changing anything. `pin_run` waits for a start
+  in progress on the object and pins the run it started. It raises
+  `SandboxNotRunningError` on an object that holds no run.
+- **`Sandbox#run_pinned?`** and **`Sandbox#holds_running_run?`**: whether the
+  object is pinned, and whether its run is still the sandbox's running run
+  (read-only; starts and connects nothing).
+- **`Sandbox#close`** closes the object's agent connection at once instead
+  of at garbage collection (the relay frees the slot as soon as it sees the
+  connection go), and pins it. Each sandbox's agent relay accepts
+  at most 128 client connections, and a graceful stop needs a free one: with
+  all of them held, `stop` from any process fails ("handshake: early eof").
+  `close` raises `SandboxStillRunningError` on an object that owns the
+  sandbox's lifecycle while its run has not ended; stop or `detach` it first.
+- Local sandboxes only: on a remote (cloud) sandbox `connect`, `pin_run`,
+  `holds_running_run?` and `close` raise `UnsupportedError`.
+- **The core comes from the gem's fork at `v0.8.7-rb.3`**: `rb.1` (the
+  forked-child reaper fix) plus one more patch that adds the core's
+  `Sandbox::pin_run`, `is_run_pinned`, `holds_running_run`, `watch_run`
+  (`RunWatch`) and `close`, proposed upstream. See DESIGN.md "Core patches".
+
 ## [0.21.0]
 
 Adopts upstream runtime `v0.8.7` (from `v0.8.5`; `v0.8.6` is included). No
@@ -2084,7 +2136,8 @@ microsandbox runtime, aligned with the official Python/Node/Go SDKs.
   core crate has Apple-native deps). Until precompiled gems are published,
   installing from source requires a Rust toolchain (stable >= 1.91).
 
-[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ya-luotao/microsandbox-rb/compare/v0.18.0...v0.19.0

@@ -20,11 +20,18 @@ or credential setup is needed.
      extension crate's version, so a version bump must commit the regenerated
      lock (`bundle exec rake compile` rewrites it).
 
-   If the release also adopts a new upstream runtime, move the runtime tag
-   everywhere it is named:
-   - `ext/microsandbox/Cargo.toml` — the `tag = "vX.Y.Z"` on **all three**
-     upstream git deps (`microsandbox`, `microsandbox-network`,
-     `microsandbox-utils`);
+   If the release also adopts a new upstream runtime, or a new core patch tag,
+   move the runtime tag everywhere it is named:
+   - `ext/microsandbox/Cargo.toml` — the `tag` on **all three** core git deps
+     (`microsandbox`, `microsandbox-network`, `microsandbox-utils`): either
+     the upstream release, `git = "https://github.com/superradcompany/microsandbox"`
+     with `tag = "vX.Y.Z"`, or the gem's fork carrying core patches,
+     `git = "https://github.com/ya-luotao/microsandbox"` with
+     `tag = "vX.Y.Z-rb.<n>"` (see DESIGN.md "Core patches"), never a mix
+     (`spec/unit/version_spec.rb` asserts it). A patch-only change moves the
+     fork tag and leaves `RUNTIME_VERSION`, the binaries and their checksums
+     alone. Push the fork's branch and tag before the gem, or `Cargo.lock`
+     cannot be regenerated;
    - `lib/microsandbox/version.rb` — `Microsandbox::RUNTIME_VERSION`;
    - `binaries/lib/microsandbox/binaries.rb` —
      `Microsandbox::Binaries::RUNTIME_VERSION`;

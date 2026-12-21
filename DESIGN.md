@@ -365,6 +365,37 @@ to a Ruby exception class under `Microsandbox` (e.g. `InvalidConfig` →
 each carrying a stable `#code`. This mirrors `sdk/python/microsandbox/errors.py`
 and the Rust→class mapping in `sdk/python/src/error.rs`.
 
+One mapping depends on state, not just the variant. On a sandbox pinned to
+its run (`Sandbox#pin_run`, `SandboxHandle#connect`), the core refuses every
+operation that *starts* after the run ended with `SandboxNotRunning`. Work
+already open when another process stops the sandbox needs more, and
+`run_pin.rs` supplies it. When an operation, stream or exec handle opens, it
+takes the core's `RunWatch` for the run. The watch holds neither the agent
+connection nor the run, so `Sandbox#close` is not mistaken for a stop and a
+leftover handle keeps nothing alive. Its process observer (a pidfd or kqueue
+bound to the runtime holding the lifecycle file, so a reused PID is never
+taken for the runtime) is shared by every watch of the same run in the
+process: one descriptor per run, however many handles are kept. A forked
+child starts its own table (a fork handler unpublishes the inherited one),
+so it never polls a descriptor it inherited, even with an ancestor's PID.
+
+- **Queued data and sends.** The agent client queues frames per stream
+  (bounded, so its reader may not even have seen the connection close). Each
+  stream chunk and exec output event is handed over only after the run is
+  confirmed running, and writes, stdin, close and exec control confirm it
+  before sending. The check (`RunWatch::is_running`) is two indexed catalog
+  reads and a process liveness probe, without the reconcile a full lookup
+  does. A catalog error is raised, never treated as a pass.
+- **Connection-loss errors.** An operation in flight fails with what the
+  dropped transport reports ("agent client error: client closed", "exec
+  session ended without exit event", a filesystem stream closed early). Only
+  those errors become `SandboxNotRunning`, and only when the run is confirmed
+  gone. Definite results (`ExecTimeout`, `ExecFailed`, guest-reported
+  filesystem errors, exit statuses) are never rewritten.
+
+Once a handle finds its run gone, every later call on it reports the same
+`SandboxNotRunning`. Unpinned sandboxes skip all of this.
+
 ## Runtime binary (`msb` + `libkrunfw`)
 
 The gem is **SDK-only**: nothing is provisioned while it is built or installed.
@@ -490,7 +521,8 @@ git. The override must never be committed — it would break container builds.
 A core patch is a fix the gem needs before upstream releases it. Patches live
 on the gem's fork, [ya-luotao/microsandbox](https://github.com/ya-luotao/microsandbox):
 a branch `rb/<RUNTIME_VERSION>` starts at the upstream release tag and carries
-one commit per patch, tagged `<RUNTIME_VERSION>-rb.<n>`, and the three core git
+one commit per patch (a fix to a published patch is a further commit: the
+branch is only ever fast-forwarded), tagged `<RUNTIME_VERSION>-rb.<n>`, and the three core git
 dependencies pin that tag (`spec/unit/version_spec.rb` accepts either form,
 never a mix). Only SDK crates compiled into the extension change. `msb`,
 `libkrunfw` and the guest agent stay the upstream release binaries (the
@@ -501,7 +533,8 @@ launch contract still accepts exactly the upstream `msb`. Each patch is meant
 to go upstream. Adopting a new upstream release moves the patches upstream
 has not shipped onto the new tag, or drops the fork when none are left.
 
-Carried at `v0.8.7-rb.1`:
+Carried at `v0.8.7-rb.3` (`rb.1` carried the first patch only; `rb.2` had
+patch 2 without its follow-up fix):
 
 1. **A forked child starts its own `msb` reaper thread**
    (`sdk/rust/lib/runtime/child_reaper.rs`; see [Fork safety](#fork-safety)).
@@ -519,6 +552,23 @@ Carried at `v0.8.7-rb.1`:
    Pinned by `spec/fake_runtime/fork_launch_spec.rb` (which fails against the
    unpatched core on macOS) and `spec/integration/fork_safety_spec.rb`. Drop
    it once an upstream release fixes this.
+2. **A sandbox can be pinned to its run** (two commits: the second refuses
+   remote receivers before reading their session, registers the fork handler
+   before the observer table is used, and has a run judged by its endpoints
+   checked against the catalog again; `sdk/rust/lib/sandbox/readiness.rs`,
+   `state.rs`, `context/local/sandbox/mod.rs`, one guard in
+   `sandbox/modify/local.rs`; see [Error mapping](#error-mapping) and
+   docs/lifecycle.md "Connecting without starting"). Upstream starts a
+   stopped sandbox on any guest operation of a receiver that does not own
+   its run, and lets a receiver follow a later run. The patch adds
+   `Sandbox::pin_run`, `close`, `is_run_pinned`, `holds_running_run` and
+   `watch_run` (`RunWatch`, a run observed through an exit observer bound to
+   the runtime process, shared per run and reset in a forked child), local
+   only. It changes nothing for unpinned receivers and nothing on the wire,
+   in the catalog or at launch. Pinned by
+   `spec/integration/strict_connect_spec.rb` and the core's
+   `sandbox::readiness` tests. Drop it once an upstream release ships an
+   equivalent.
 
 ## Packaging & releases
 

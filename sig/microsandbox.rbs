@@ -209,6 +209,7 @@ module Microsandbox
     def request_drain: () -> nil
     def wait_until_stopped: () -> SandboxStopResult
     def connect_or_start: (?detached: bool) -> Sandbox
+    def connect: (?timeout: Numeric?) -> Sandbox
     def wait_for_status: (Symbol | String status) -> SandboxHandle
     def restart: (?force: bool, ?timeout: Numeric?, ?detached: bool) -> Sandbox
     def destroy: (?force: bool, ?timeout: Numeric?) -> nil
@@ -398,6 +399,10 @@ module Microsandbox
     def local_runtime_version: () -> String?
     def owns_lifecycle?: () -> bool
     def detach: () -> nil
+    def pin_run: () -> self
+    def run_pinned?: () -> bool
+    def holds_running_run?: () -> bool
+    def close: () -> nil
   end
 
   class PullSession

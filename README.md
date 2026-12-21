@@ -214,7 +214,7 @@ share the upstream tag, but the numbers have diverged since and the gem version
 is **not** an indicator of the embedded runtime. Ask the build instead:
 
 ```ruby
-Microsandbox::VERSION          # => "0.21.0"  (the gem's own version)
+Microsandbox::VERSION          # => "0.22.0"  (the gem's own version)
 Microsandbox.runtime_version   # => "v0.8.7" (the embedded upstream runtime tag)
 ```
 
@@ -263,6 +263,7 @@ constants against this gem's. Every release records its runtime in
 | `0.19.0` | `v0.8.4` | adopts upstream contexts and checkpoint APIs while preserving Ruby lifecycle handles, status values, and paginated results |
 | `0.20.0` | `v0.8.5` | adopts upstream `v0.8.5`: literal secrets move from the catalog to the host secret store (default OS keyring; set `MSB_SECRET_STORE=file` on hosts without one), live `env`/`workdir` modify, Nagle off on guest TCP relays, hidden xattrs on mounts read as absent |
 | `0.21.0` | `v0.8.7` | adopts upstream `v0.8.7` (same series, no catalog migration): exec and attach `env:` pairs are validated (`InvalidConfigError`), the host's `SIGCHLD` handler is left alone, TCP relay and lifecycle fixes; the extension builds against `v0.8.7-rb.1` (upstream `v0.8.7` plus a fix that lets a forked child start sandboxes on macOS) |
+| `0.22.0` | `v0.8.7` | strict connections that never start a stopped sandbox: `SandboxHandle#connect`, `Sandbox#pin_run` (also `create(...).pin_run`), `#run_pinned?`, `#holds_running_run?` and `#close` (releases the relay connection without waiting for GC); pinned streams and exec handles stop at the run's end; the extension builds against `v0.8.7-rb.3` (`rb.1` plus the core's run pin) |
 
 ## Development
 
