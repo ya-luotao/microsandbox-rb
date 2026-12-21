@@ -375,7 +375,9 @@ connection nor the run, so `Sandbox#close` is not mistaken for a stop and a
 leftover handle keeps nothing alive. Its process observer (a pidfd or kqueue
 bound to the runtime holding the lifecycle file, so a reused PID is never
 taken for the runtime) is shared by every watch of the same run in the
-process: one descriptor per run, however many handles are kept.
+process: one descriptor per run, however many handles are kept. A forked
+child starts its own table (a fork handler unpublishes the inherited one),
+so it never polls a descriptor it inherited, even with an ancestor's PID.
 
 - **Queued data and sends.** The agent client queues frames per stream
   (bounded, so its reader may not even have seen the connection close). Each
